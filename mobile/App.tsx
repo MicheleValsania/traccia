@@ -42,17 +42,16 @@ function forgetStoredSession() {
 
 function AppShell() {
   const { language, setLanguage, t } = useI18n();
+  // Daily work only; camera and settings live in the top bar.
   const tabs: Array<{ key: TabKey; icon: string; label: string }> = [
-    { key: "camera", icon: "\u{1F4F7}", label: t("tab.camera") },
     { key: "dashboard", icon: "\u{1F37D}\uFE0F", label: t("tab.dashboard") },
     { key: "temperatures", icon: "\u{1F321}\uFE0F", label: t("tab.temperatures") },
     { key: "cleaning", icon: "\u{1F9FD}", label: t("tab.cleaning") },
     { key: "labels", icon: "\u{1F3F7}\uFE0F", label: t("tab.labels") },
     { key: "inventory", icon: "\u{1F4E6}", label: t("tab.inventory") },
-    { key: "settings", icon: "\u2699\uFE0F", label: t("tab.settings") },
   ];
 
-  const [activeTab, setActiveTab] = useState<TabKey>("camera");
+  const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [navHint, setNavHint] = useState("");
   const [siteCode, setSiteCode] = useState("");
   const [siteLoaded, setSiteLoaded] = useState(false);
@@ -172,7 +171,7 @@ function AppShell() {
     setToken("");
     setError("");
     setMemberships([]);
-    setActiveTab("camera");
+    setActiveTab("dashboard");
   }
 
   function showNavHint(label: string) {
@@ -184,6 +183,27 @@ function AppShell() {
   return (
     <SafeAreaView style={token ? appStyles.safe : appStyles.authSafe}>
       <StatusBar style={token ? "dark" : "light"} />
+      {token ? (
+        <View style={appStyles.topBar}>
+          <Text style={appStyles.topBarTitle} numberOfLines={1}>
+            {memberships.find((membership) => membership.site_code === siteCode)?.site_name || siteCode || "Traccia"}
+          </Text>
+          <Pressable
+            accessibilityLabel={t("tab.camera")}
+            style={[appStyles.topBarButton, activeTab === "camera" ? appStyles.topBarButtonActive : undefined]}
+            onPress={() => setActiveTab("camera")}
+          >
+            <Text style={appStyles.topBarIcon}>{"\u{1F4F7}"}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel={t("tab.settings")}
+            style={[appStyles.topBarButton, activeTab === "settings" ? appStyles.topBarButtonActive : undefined]}
+            onPress={() => setActiveTab("settings")}
+          >
+            <Text style={appStyles.topBarIcon}>{"\u2699\uFE0F"}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <ScrollView contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}>
         {!token && sessionChecked ? (
           <View style={appStyles.authLanding}>

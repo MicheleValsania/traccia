@@ -12,6 +12,7 @@ import {
   fetchInventoryStockPoints,
   saveInventorySessionLines,
 } from "../api";
+import { displayProductName, formatQuantity } from "../format";
 import { useI18n } from "../i18n";
 import { appStyles } from "../styles";
 import {
@@ -39,13 +40,9 @@ type SaveState = "saving" | "saved" | "error";
 
 const productKey = (product: { supplier_product: string; qty_unit: string }) => `${product.supplier_product}|${product.qty_unit.toLowerCase()}`;
 const lineKey = (point: string | null, product: { supplier_product: string; qty_unit: string }) => `${point ?? UNPLACED}|${productKey(product)}`;
-const formatQty = (value: string) => {
-  const number = Number(value);
-  return Number.isFinite(number) ? String(Number(number.toFixed(3))) : value;
-};
 
 export function InventoryScreen(props: Props) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [loading, setLoading] = React.useState(true);
   const [sectors, setSectors] = React.useState<InventorySector[]>([]);
   const [points, setPoints] = React.useState<InventoryStockPoint[]>([]);
@@ -357,13 +354,13 @@ export function InventoryScreen(props: Props) {
           {rows.map((product) => {
             const key = lineKey(currentPoint, product);
             const line = lines[key];
-            const value = drafts[key] ?? (line ? formatQty(line.qty_value) : "");
+            const value = drafts[key] ?? (line ? formatQuantity(line.qty_value, language) : "");
             const state = drafts[key] !== undefined ? undefined : saveStates[key] ?? (line ? "saved" : undefined);
             return (
               <View key={key} style={[appStyles.draftRow, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={appStyles.listTitle} numberOfLines={2}>
-                    {product.product_name}
+                    {displayProductName(product.product_name)}
                   </Text>
                   {product.supplier_code ? (
                     <Text style={appStyles.listMeta} numberOfLines={1}>
@@ -404,7 +401,7 @@ export function InventoryScreen(props: Props) {
           {results.map((product) => (
             <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
               <View style={{ flex: 1 }}>
-                <Text style={appStyles.listTitle}>{product.product_name}</Text>
+                <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
                 <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
               </View>
               <Text style={appStyles.linkText}>+</Text>
