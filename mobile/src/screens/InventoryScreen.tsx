@@ -310,7 +310,9 @@ export function InventoryScreen(props: Props) {
 
   return (
     <View style={appStyles.card}>
-      <Text style={appStyles.sectionTitle}>{session.label || t("inventory.title")}</Text>
+      <Text style={appStyles.sectionTitle} numberOfLines={1}>
+        {session.label || t("inventory.title")}
+      </Text>
       {openSessions.length > 1 ? (
         <View style={appStyles.tabsRow}>
           {openSessions.map((row) => (
@@ -350,7 +352,6 @@ export function InventoryScreen(props: Props) {
       {pointId ? (
         <>
           <Text style={appStyles.infoText}>{t("inv.progress", { done: countedHere, total: rows.length })}</Text>
-          {pointId === UNPLACED ? <Text style={appStyles.muted}>{t("inv.unplaced_help")}</Text> : null}
 
           {rows.length === 0 ? <Text style={appStyles.muted}>{t("inv.point_empty")}</Text> : null}
           {rows.map((product) => {
@@ -361,8 +362,14 @@ export function InventoryScreen(props: Props) {
             return (
               <View key={key} style={[appStyles.draftRow, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={appStyles.listTitle}>{product.product_name}</Text>
-                  <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name].filter(Boolean).join(" · ")}</Text>
+                  <Text style={appStyles.listTitle} numberOfLines={2}>
+                    {product.product_name}
+                  </Text>
+                  {product.supplier_code ? (
+                    <Text style={appStyles.listMeta} numberOfLines={1}>
+                      {product.supplier_code}
+                    </Text>
+                  ) : null}
                 </View>
                 <TextInput
                   ref={(ref) => {
@@ -408,7 +415,6 @@ export function InventoryScreen(props: Props) {
         <Text style={appStyles.muted}>{t("inv.choose_point")}</Text>
       )}
 
-      <Text style={[appStyles.tokenPreview, { marginTop: 12 }]}>{t("inv.closing_in_cookops")}</Text>
     </View>
   );
 }
