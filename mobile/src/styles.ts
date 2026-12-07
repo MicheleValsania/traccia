@@ -187,6 +187,39 @@ export const appStyles = StyleSheet.create({
     fontSize: 14, // Body2 size
     fontFamily: FONT,
   },
+  authRememberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 8,
+  },
+  authCheckbox: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: "#8ba09d",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  authCheckboxChecked: {
+    backgroundColor: "#0f766e",
+    borderColor: "#0f766e",
+  },
+  authCheckboxMark: {
+    color: "#ffffff",
+    fontWeight: "700",
+    fontSize: 16,
+  },
+  authRememberText: {
+    color: "#0f172a",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  authRememberHint: {
+    color: "#5f7470",
+    fontSize: 12,
+  },
   authButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: 12,

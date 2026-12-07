@@ -56,12 +56,22 @@ function withAuth(token: string, init?: RequestInit): RequestInit {
   };
 }
 
-export async function loginToken(email: string, password: string): Promise<string> {
+/** Error carrying the HTTP status, so callers can tell an expired session (401) from a network problem. */
+export class ApiStatusError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function loginToken(email: string, password: string, remember = false): Promise<string> {
   let response: Response;
   try {
     response = await fetch(
       `${COOKOPS_API_BASE}/auth/login`,
-      withAuth("", { method: "POST", body: JSON.stringify({ email: email.trim(), password }) }),
+      withAuth("", { method: "POST", body: JSON.stringify({ email: email.trim(), password, remember }) }),
     );
   } catch (error) {
     throw new Error(translate("api.login_unreachable", { value: `${COOKOPS_API_BASE}/auth/login` }));
@@ -84,7 +94,7 @@ export async function fetchMe(token: string): Promise<MeResponse> {
   const response = await fetch(`${API_BASE}/auth/me`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(details || translate("api.me_failed"));
+    throw new ApiStatusError(details || translate("api.me_failed"), response.status);
   }
   return (await response.json()) as MeResponse;
 }

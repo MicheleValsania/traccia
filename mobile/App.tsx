@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, SafeAreaView, ScrollView, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-import { fetchMe, loginToken } from "./src/api";
+import { ApiStatusError, fetchMe, loginToken } from "./src/api";
 import { chefsideLogoXml } from "./src/assets/chefsideLogoXml";
 import { AuthCard } from "./src/components/AuthCard";
 import { LANGUAGE_OPTIONS, I18nProvider, useI18n } from "./src/i18n";
@@ -18,6 +18,27 @@ import { appStyles } from "./src/styles";
 import { MeMembership, TabKey } from "./src/types";
 
 const SITE_STORAGE_KEY = "traccia.site.code";
+// Remembered session: only the CookOps token and the username, never the password.
+const SESSION_STORAGE_KEY = "traccia.session.v1";
+
+type StoredSession = { token: string; username: string };
+
+async function readStoredSession(): Promise<StoredSession | null> {
+  try {
+    const raw = await AsyncStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    return typeof parsed.token === "string" && parsed.token ? { token: parsed.token, username: String(parsed.username ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
+
+function forgetStoredSession() {
+  void AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {
+    // Nothing else to do: the session will be replaced at the next login.
+  });
+}
 
 function AppShell() {
   const { language, setLanguage, t } = useI18n();
@@ -38,6 +59,8 @@ function AppShell() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
+  const [remember, setRemember] = useState(true);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [memberships, setMemberships] = useState<MeMembership[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -72,6 +95,38 @@ function AppShell() {
     });
   }, [siteCode, siteLoaded]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const stored = await readStoredSession();
+      if (cancelled) return;
+      if (!stored) {
+        setSessionChecked(true);
+        return;
+      }
+      setUsername(stored.username);
+      setToken(stored.token);
+      setSessionChecked(true);
+      try {
+        await refreshProfile(stored.token);
+      } catch (e) {
+        if (cancelled) return;
+        if (e instanceof ApiStatusError && e.status === 401) {
+          // Expired, or the password changed: sign in again.
+          forgetStoredSession();
+          setToken("");
+          setMemberships([]);
+          setError(t("auth.session_expired"));
+        }
+        // Network errors keep the session: the device may simply be offline.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Runs once at start-up.
+  }, []);
+
   async function refreshProfile(nextToken = token) {
     if (!nextToken) return;
     const profile = await fetchMe(nextToken);
@@ -92,8 +147,16 @@ function AppShell() {
   async function login() {
     setError("");
     try {
-      const nextToken = await loginToken(username, password);
+      const nextToken = await loginToken(username, password, remember);
       setToken(nextToken);
+      setPassword("");
+      if (remember) {
+        await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: nextToken, username })).catch(() => {
+          // If storage fails the session simply lasts until the app is closed.
+        });
+      } else {
+        forgetStoredSession();
+      }
       try {
         await refreshProfile(nextToken);
       } catch {
@@ -105,6 +168,7 @@ function AppShell() {
   }
 
   function logout() {
+    forgetStoredSession();
     setToken("");
     setError("");
     setMemberships([]);
@@ -121,7 +185,7 @@ function AppShell() {
     <SafeAreaView style={token ? appStyles.safe : appStyles.authSafe}>
       <StatusBar style={token ? "dark" : "light"} />
       <ScrollView contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}>
-        {!token ? (
+        {!token && sessionChecked ? (
           <View style={appStyles.authLanding}>
             <View style={appStyles.authLogoCard}>
               <SvgXml xml={chefsideLogoXml} width={220} height={66} />
@@ -149,6 +213,8 @@ function AppShell() {
               password={password}
               setPassword={setPassword}
               token={token}
+              remember={remember}
+              setRemember={setRemember}
               onLogin={login}
             />
           </View>
