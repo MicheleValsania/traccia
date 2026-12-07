@@ -1,4 +1,10 @@
-import { Platform, StyleSheet, TextStyle } from "react-native";
+import { PixelRatio, Platform, StatusBar, StyleSheet, TextStyle } from "react-native";
+
+// Respect the phone's text-size setting, but cap it: beyond 1.3x the screens
+// become one word per line (product names, buttons, navigation).
+const MAX_FONT_SCALE = 1.3;
+const fontCap = Math.min(1, MAX_FONT_SCALE / PixelRatio.getFontScale());
+const fs = (size: number) => Math.round(size * fontCap * 10) / 10;
 
 const COLORS = {
   // Light theme
@@ -39,52 +45,52 @@ const FONT = Platform.select({ ios: "System", android: "sans-serif", default: "S
 // Typography system
 const TYPOGRAPHY = {
   h1: {
-    fontSize: 28,
+    fontSize: fs(28),
     fontWeight: "800",
-    lineHeight: 34,
+    lineHeight: fs(34),
     letterSpacing: -0.5,
   },
   h2: {
-    fontSize: 24,
+    fontSize: fs(24),
     fontWeight: "700",
-    lineHeight: 30,
+    lineHeight: fs(30),
     letterSpacing: -0.3,
   },
   h3: {
-    fontSize: 18,
+    fontSize: fs(18),
     fontWeight: "700",
-    lineHeight: 24,
+    lineHeight: fs(24),
     letterSpacing: -0.2,
   },
   subtitle1: {
-    fontSize: 16,
+    fontSize: fs(16),
     fontWeight: "600",
-    lineHeight: 22,
+    lineHeight: fs(22),
   },
   subtitle2: {
-    fontSize: 14,
+    fontSize: fs(14),
     fontWeight: "600",
-    lineHeight: 20,
+    lineHeight: fs(20),
   },
   body1: {
-    fontSize: 14,
+    fontSize: fs(14),
     fontWeight: "400",
-    lineHeight: 20, // +40% miglioramento readability
+    lineHeight: fs(20), // +40% miglioramento readability
   },
   body2: {
-    fontSize: 12,
+    fontSize: fs(12),
     fontWeight: "400",
-    lineHeight: 16,
+    lineHeight: fs(16),
   },
   caption: {
-    fontSize: 11,
+    fontSize: fs(11),
     fontWeight: "500",
-    lineHeight: 14,
+    lineHeight: fs(14),
   },
   overline: {
-    fontSize: 10,
+    fontSize: fs(10),
     fontWeight: "700",
-    lineHeight: 12,
+    lineHeight: fs(12),
     letterSpacing: 0.8,
   },
 } satisfies Record<string, TextStyle>;
@@ -129,8 +135,8 @@ const ELEVATION = {
 };
 
 export const appStyles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.bg },
-  authSafe: { flex: 1, backgroundColor: COLORS.authBg },
+  safe: { flex: 1, backgroundColor: COLORS.bg, paddingTop: Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0 },
+  authSafe: { flex: 1, backgroundColor: COLORS.authBg, paddingTop: Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0 },
   container: { padding: SPACING.md, gap: SPACING.sm, paddingBottom: SPACING.xxl },
 
   authLanding: {
@@ -152,7 +158,7 @@ export const appStyles = StyleSheet.create({
     marginBottom: 2,
   },
   authTitle: {
-    fontSize: 26,
+    fontSize: fs(26),
     fontWeight: "800",
     color: "#eff8f6",
     textAlign: "center",
@@ -160,7 +166,7 @@ export const appStyles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   authSubtitle: {
-    fontSize: 12,
+    fontSize: fs(12),
     color: "#a8c2be",
     textAlign: "center",
     fontFamily: FONT,
@@ -184,7 +190,7 @@ export const appStyles = StyleSheet.create({
     minHeight: 44, // iOS standard
     backgroundColor: COLORS.authSurface,
     color: COLORS.authText,
-    fontSize: 14, // Body2 size
+    fontSize: fs(14), // Body2 size
     fontFamily: FONT,
   },
   authButton: {
@@ -206,17 +212,38 @@ export const appStyles = StyleSheet.create({
   tabButton: {
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderColor: "transparent",
+    backgroundColor: "#edf2f0",
     minHeight: 40,
     justifyContent: "center",
   },
-  tabButtonPressed: { backgroundColor: COLORS.primarySoft, borderColor: "#a8c1bd" },
+  tabButtonPressed: { backgroundColor: COLORS.primarySoft },
   tabButtonActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  tabText: { color: COLORS.textMuted, ...TYPOGRAPHY.caption, fontFamily: FONT },
+  tabText: { color: COLORS.text, ...TYPOGRAPHY.subtitle2, fontFamily: FONT },
   tabTextActive: { color: "#ffffff" },
+
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSoft,
+  },
+  topBarTitle: { flex: 1, color: COLORS.text, ...TYPOGRAPHY.subtitle1, fontFamily: FONT },
+  topBarButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topBarButtonActive: { backgroundColor: COLORS.primarySoft },
+  topBarIcon: { fontSize: fs(22) },
 
   chipWithDelete: { flexDirection: "row", alignItems: "center", gap: 4 },
   chipDelete: {
@@ -227,7 +254,7 @@ export const appStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 8,
   },
-  chipDeleteText: { color: COLORS.critical, fontWeight: "700", fontSize: 11, fontFamily: FONT },
+  chipDeleteText: { color: COLORS.critical, fontWeight: "700", fontSize: fs(11), fontFamily: FONT },
 
   card: {
     backgroundColor: COLORS.surface,
@@ -239,7 +266,7 @@ export const appStyles = StyleSheet.create({
     ...ELEVATION.md,
   },
 
-  label: { fontSize: 10, fontWeight: "700", color: COLORS.textMuted, marginTop: 4, fontFamily: FONT },
+  label: { fontSize: fs(10), fontWeight: "700", color: COLORS.textMuted, marginTop: 4, fontFamily: FONT },
   input: {
     borderWidth: 1.5, // Maggior visibilità
     borderColor: COLORS.border,
@@ -248,7 +275,7 @@ export const appStyles = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 44, // iOS standard
     backgroundColor: COLORS.surface,
-    fontSize: 14, // Body2 size
+    fontSize: fs(14), // Body2 size
     color: COLORS.text,
     fontFamily: FONT,
   },
@@ -355,7 +382,7 @@ export const appStyles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 10,
     overflow: "hidden",
-    fontSize: 10,
+    fontSize: fs(10),
     fontWeight: "600",
     fontFamily: FONT,
   },
@@ -387,12 +414,12 @@ export const appStyles = StyleSheet.create({
     marginHorizontal: SPACING.xs,
   },
   bottomNavIcon: {
-    fontSize: 24,
+    fontSize: fs(24),
     color: COLORS.textMuted,
   },
   bottomNavIconActive: {
     color: COLORS.primary,
-    fontSize: 26, // Slightly larger
+    fontSize: fs(26), // Slightly larger
   },
   bottomNavText: { ...TYPOGRAPHY.overline, color: COLORS.textMuted, fontFamily: FONT, marginTop: 2 },
   bottomNavTextActive: { ...TYPOGRAPHY.overline, color: COLORS.primary, fontWeight: "700", fontFamily: FONT, marginTop: 2 },
