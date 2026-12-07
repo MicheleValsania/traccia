@@ -10,7 +10,7 @@ import {
   InventorySession,
   InventorySessionLine,
   InventoryStockPoint,
-  InventorySupplier,
+  InventorySuggestions,
   LabelPrintJob,
   LabelProfile,
   MeResponse,
@@ -97,15 +97,6 @@ export async function fetchMe(token: string): Promise<MeResponse> {
     throw new ApiStatusError(details || translate("api.me_failed"), response.status);
   }
   return (await response.json()) as MeResponse;
-}
-
-export async function fetchInventorySuppliers(token: string, siteCode: string): Promise<InventorySupplier[]> {
-  const response = await fetch(`${API_BASE}/inventory/suppliers?site_code=${encodeURIComponent(siteCode)}`, withAuth(token, { method: "GET" }));
-  if (!response.ok) {
-    const details = await response.text();
-    throw new Error(details || "Caricamento fornitori inventario fallito.");
-  }
-  return (await response.json()) as InventorySupplier[];
 }
 
 export async function fetchInventorySectors(token: string, siteCode: string): Promise<InventorySector[]> {
@@ -222,23 +213,27 @@ export async function saveInventorySessionLines(params: {
   return (await response.json()) as { saved_count: number; lines: InventorySessionLine[] };
 }
 
-export async function closeInventorySession(params: {
-  token: string;
-  siteCode: string;
-  sessionId: string;
-}): Promise<{ session_id: string; created_adjustments: number; closed_at: string }> {
+export async function fetchInventorySessionSuggestions(token: string, siteCode: string, sessionId: string): Promise<InventorySuggestions> {
   const response = await fetch(
-    `${API_BASE}/inventory/sessions/${encodeURIComponent(params.sessionId)}/close`,
-    withAuth(params.token, {
-      method: "POST",
-      body: JSON.stringify({ site_code: params.siteCode }),
-    }),
+    `${API_BASE}/inventory/sessions/${encodeURIComponent(sessionId)}/suggestions?site_code=${encodeURIComponent(siteCode)}`,
+    withAuth(token, { method: "GET" }),
   );
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(details || "Chiusura sessione inventario fallita.");
+    throw new Error(details || translate("inventory.load_error"));
   }
-  return (await response.json()) as { session_id: string; created_adjustments: number; closed_at: string };
+  return (await response.json()) as InventorySuggestions;
+}
+
+export async function deleteInventorySessionLine(params: { token: string; siteCode: string; sessionId: string; lineId: string }): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/inventory/sessions/${encodeURIComponent(params.sessionId)}/lines/${encodeURIComponent(params.lineId)}?site_code=${encodeURIComponent(params.siteCode)}`,
+    withAuth(params.token, { method: "DELETE" }),
+  );
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(details || translate("inventory.lines_save_error"));
+  }
 }
 
 export async function fetchHaccpSectors(token: string, siteCode: string): Promise<ColdSector[]> {

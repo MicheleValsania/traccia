@@ -750,6 +750,33 @@ class HaccpApiTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), [{"id": "sector-1", "name": "Cuisine"}])
 
+    @patch("core.cookops_inventory_views._cookops_request_json")
+    def test_inventory_suggestions_proxies_cookops(self, cookops_mock):
+        user = User.objects.create_user(username="inventory-counter", password="test123")
+        Membership.objects.create(user=user, site=self.site, role=MembershipRole.OPERATOR)
+        self.client.force_authenticate(user=user)
+        session_id = "11111111-1111-1111-1111-111111111111"
+        cookops_mock.return_value = (200, {"previous_session": None, "by_point": {}, "unplaced": []})
+
+        resp = self.client.get(f"/api/inventory/sessions/{session_id}/suggestions", {"site_code": self.site.code})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(cookops_mock.call_args.args[:2], ("GET", f"/api/v1/inventory/sessions/{session_id}/suggestions/"))
+
+    @patch("core.cookops_inventory_views._cookops_request_json")
+    def test_inventory_line_delete_proxies_cookops(self, cookops_mock):
+        user = User.objects.create_user(username="inventory-fixer", password="test123")
+        Membership.objects.create(user=user, site=self.site, role=MembershipRole.OPERATOR)
+        self.client.force_authenticate(user=user)
+        session_id = "11111111-1111-1111-1111-111111111111"
+        line_id = "22222222-2222-2222-2222-222222222222"
+        cookops_mock.return_value = (204, {})
+
+        resp = self.client.delete(f"/api/inventory/sessions/{session_id}/lines/{line_id}?site_code={self.site.code}")
+
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(cookops_mock.call_args.args[:2], ("DELETE", f"/api/v1/inventory/sessions/{session_id}/lines/{line_id}/"))
+
     @override_settings(COOKOPS_API_BASE_URL="cookops-production.up.railway.app")
     def test_cookops_base_url_adds_https_when_scheme_is_missing(self):
         from core.cookops_inventory_views import _cookops_base_url
