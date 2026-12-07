@@ -130,6 +130,24 @@ class HaccpApiTests(TestCase):
             name="Main Site",
         )
 
+    def test_schedule_list_can_be_limited_to_a_date_window(self):
+        for day in ("2026-11-01", "2026-12-07", "2026-12-08", "2027-02-01"):
+            resp = self.client.post(
+                "/api/v1/haccp/schedules/",
+                {"site": str(self.external_site_id), "task_type": "cleaning", "title": day, "starts_at": f"{day}T08:00:00Z"},
+                format="json",
+            )
+            self.assertEqual(resp.status_code, 201, resp.content)
+
+        resp = self.client.get(
+            "/api/v1/haccp/schedules/",
+            {"site": str(self.external_site_id), "task_type": "cleaning", "from": "2026-12-07", "to": "2026-12-31"},
+        )
+        self.assertEqual(sorted(row["title"] for row in resp.json()["results"]), ["2026-12-07", "2026-12-08"])
+
+        resp = self.client.get("/api/v1/haccp/schedules/", {"site": str(self.external_site_id), "from": "not-a-date"})
+        self.assertEqual(len(resp.json()["results"]), 4)
+
     def test_service_api_key_requires_organization_scope(self):
         self.client.credentials(HTTP_X_API_KEY="test-haccp-key")
 
