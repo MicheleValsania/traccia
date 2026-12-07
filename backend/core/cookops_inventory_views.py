@@ -252,3 +252,29 @@ class InventorySessionCloseView(APIView):
             return error
         code, body = _cookops_request_json("POST", f"/api/v1/inventory/sessions/{session_id}/close/", payload={}, authorization=_request_authorization(request))
         return Response(body, status=code)
+
+
+class InventorySessionSuggestionsView(APIView):
+    def get(self, request, session_id):
+        site_code = request.query_params.get("site_code", "").strip()
+        _, error = _resolve_site_for_request(request, site_code, write=False)
+        if error:
+            return error
+        code, payload = _cookops_request_json(
+            "GET", f"/api/v1/inventory/sessions/{session_id}/suggestions/", authorization=_request_authorization(request)
+        )
+        return Response(payload, status=code)
+
+
+class InventorySessionLineDetailView(APIView):
+    def delete(self, request, session_id, line_id):
+        site_code = request.query_params.get("site_code", "").strip()
+        _, error = _resolve_site_for_request(request, site_code, write=True)
+        if error:
+            return error
+        code, payload = _cookops_request_json(
+            "DELETE", f"/api/v1/inventory/sessions/{session_id}/lines/{line_id}/", authorization=_request_authorization(request)
+        )
+        if code == status.HTTP_204_NO_CONTENT:
+            return Response(status=code)
+        return Response(payload, status=code)

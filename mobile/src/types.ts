@@ -222,12 +222,6 @@ export type InventoryStockPoint = {
   is_active: boolean;
 };
 
-export type InventorySupplier = {
-  id: string;
-  name: string;
-  vat_number?: string | null;
-};
-
 export type InventoryProduct = {
   supplier_product_id: string;
   supplier_id: string;
@@ -257,6 +251,21 @@ export type InventorySessionLine = {
   delta_qty?: string;
   line_order?: number;
   counted_at?: string | null;
+};
+
+/** A product proposed for counting (from the previous inventory of the point, or stocked but not placed). */
+export type InventorySuggestedProduct = {
+  supplier_product: string;
+  product_name: string;
+  supplier_code: string | null;
+  supplier_name: string;
+  qty_unit: string;
+};
+
+export type InventorySuggestions = {
+  previous_session: { id: string; label: string | null; closed_at: string } | null;
+  by_point: Record<string, InventorySuggestedProduct[]>;
+  unplaced: InventorySuggestedProduct[];
 };
 
 export type InventorySession = {

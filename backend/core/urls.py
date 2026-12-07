@@ -23,6 +23,8 @@ from .haccp_views import (
     HaccpSiteSyncView,
 )
 from .cookops_inventory_views import (
+    InventorySessionLineDetailView,
+    InventorySessionSuggestionsView,
     InventoryProductListView,
     InventorySectorListView,
     InventorySessionCloseView,
@@ -89,6 +91,8 @@ urlpatterns = [
     path("inventory/sessions/<uuid:session_id>", InventorySessionDetailView.as_view(), name="inventory-session-detail"),
     path("inventory/sessions/<uuid:session_id>/lines/bulk-upsert", InventorySessionLinesBulkUpsertView.as_view(), name="inventory-session-lines-bulk-upsert"),
     path("inventory/sessions/<uuid:session_id>/close", InventorySessionCloseView.as_view(), name="inventory-session-close"),
+    path("inventory/sessions/<uuid:session_id>/suggestions", InventorySessionSuggestionsView.as_view(), name="inventory-session-suggestions"),
+    path("inventory/sessions/<uuid:session_id>/lines/<uuid:line_id>", InventorySessionLineDetailView.as_view(), name="inventory-session-line-detail"),
     path("auth/token", TokenLoginView.as_view(), name="auth-token"),
     path("auth/me", MeView.as_view(), name="auth-me"),
     path("sites", SiteListCreateView.as_view(), name="site-list-create"),
