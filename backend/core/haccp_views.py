@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.dateparse import parse_date as _parse_date
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -635,6 +637,13 @@ def _apply_schedule_fields(row: HaccpSchedule, data: dict):
         row.completed_at = timezone.now() if data["status"] == HaccpScheduleStatus.DONE else None
 
 
+def _safe_date(value: str):
+    try:
+        return _parse_date(value) if value else None
+    except ValueError:
+        return None
+
+
 class HaccpScheduleListCreateView(APIView):
     permission_classes = [AllowAny]
 
@@ -649,6 +658,14 @@ class HaccpScheduleListCreateView(APIView):
         task_type = str(request.query_params.get("task_type", "")).strip()
         if task_type:
             qs = qs.filter(task_type=task_type)
+        # Optional day window (YYYY-MM-DD, inclusive). One day of margin on each side so a
+        # local day is never cut by the UTC conversion; callers refine by local date.
+        date_from = _safe_date(str(request.query_params.get("from", "")).strip())
+        if date_from:
+            qs = qs.filter(starts_at__date__gte=date_from - timedelta(days=1))
+        date_to = _safe_date(str(request.query_params.get("to", "")).strip())
+        if date_to:
+            qs = qs.filter(starts_at__date__lte=date_to + timedelta(days=1))
         return Response({"results": [serialize_schedule(row) for row in qs]}, status=status.HTTP_200_OK)
 
     @transaction.atomic
