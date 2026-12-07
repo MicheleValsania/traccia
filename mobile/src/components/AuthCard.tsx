@@ -10,6 +10,8 @@ type Props = {
   password: string;
   setPassword: (value: string) => void;
   token: string;
+  remember: boolean;
+  setRemember: (value: boolean) => void;
   onLogin: () => void;
 };
 
@@ -34,6 +36,20 @@ export function AuthCard(props: Props) {
         placeholder={t("auth.password")}
         placeholderTextColor="#8ba09d"
       />
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: props.remember }}
+        style={appStyles.authRememberRow}
+        onPress={() => props.setRemember(!props.remember)}
+      >
+        <View style={[appStyles.authCheckbox, props.remember ? appStyles.authCheckboxChecked : undefined]}>
+          {props.remember ? <Text style={appStyles.authCheckboxMark}>✓</Text> : null}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={appStyles.authRememberText}>{t("auth.remember")}</Text>
+          <Text style={appStyles.authRememberHint}>{t("auth.remember_hint")}</Text>
+        </View>
+      </Pressable>
       <Pressable style={({ pressed }) => [appStyles.authButton, pressed ? appStyles.authButtonPressed : undefined]} onPress={props.onLogin}>
         <Text style={appStyles.authButtonText}>{props.token ? t("auth.refresh_token") : t("auth.login_token")}</Text>
       </Pressable>
