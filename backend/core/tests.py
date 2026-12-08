@@ -130,6 +130,18 @@ class HaccpApiTests(TestCase):
             name="Main Site",
         )
 
+    def test_reports_download_with_file_accept_headers(self):
+        user = User.objects.create_user(username="report-reader", password="test123")
+        Membership.objects.create(user=user, site=self.site, role=MembershipRole.OPERATOR)
+        self.client.force_authenticate(user=user)
+        for path, mime in (
+            ("/api/reports/lots.csv", "text/csv"),
+            ("/api/reports/lots.pdf", "application/pdf"),
+            ("/api/reports/temperatures.csv", "text/csv"),
+        ):
+            resp = self.client.get(path, {"site_code": self.site.code}, HTTP_ACCEPT=mime)
+            self.assertEqual(resp.status_code, 200, f"{path}: {resp.status_code}")
+
     def test_schedule_list_can_be_limited_to_a_date_window(self):
         for day in ("2026-11-01", "2026-12-07", "2026-12-08", "2027-02-01"):
             resp = self.client.post(

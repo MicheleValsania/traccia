@@ -11,6 +11,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.views import APIView
 
 from .models import (
@@ -1368,8 +1369,23 @@ class AlertStatusUpdateView(APIView):
         return Response({"alert_id": str(alert.id), "status": alert.status}, status=status.HTTP_200_OK)
 
 
+class FileDownloadNegotiation(BaseContentNegotiation):
+    """Report endpoints answer with a file (CSV/PDF), not JSON.
+
+    DRF's default negotiation rejected the app's "Accept: text/csv" or
+    "Accept: application/pdf" with HTTP 406 before the view ran.
+    """
+
+    def select_parser(self, request, parsers):
+        return parsers[0]
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        return (renderers[0], renderers[0].media_type)
+
+
 class LotReportCsvView(APIView):
     permission_classes = [AllowAny]
+    content_negotiation_class = FileDownloadNegotiation
 
     def get(self, request):
         filters = LotReportFilterSerializer(data=request.query_params)
@@ -1404,6 +1420,7 @@ class LotReportCsvView(APIView):
 
 class LotReportPdfView(APIView):
     permission_classes = [AllowAny]
+    content_negotiation_class = FileDownloadNegotiation
 
     def get(self, request):
         filters = LotReportFilterSerializer(data=request.query_params)
@@ -1438,6 +1455,7 @@ class LotReportPdfView(APIView):
 
 class TemperatureRegisterCsvView(APIView):
     permission_classes = [AllowAny]
+    content_negotiation_class = FileDownloadNegotiation
 
     def get(self, request):
         filters = TemperatureRegisterReportFilterSerializer(data=request.query_params)
