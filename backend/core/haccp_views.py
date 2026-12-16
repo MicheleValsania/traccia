@@ -596,7 +596,7 @@ class HaccpTemperatureReadingListView(APIView):
 
 
 def _schedule_queryset():
-    return HaccpSchedule.objects.select_related("site", "sector", "cold_point")
+    return HaccpSchedule.objects.select_related("site", "sector", "cold_point", "completed_by")
 
 
 def _compute_label_dlc_date(*, production_date, shelf_life_value: int, shelf_life_unit: str):
@@ -733,6 +733,10 @@ class HaccpScheduleDetailView(APIView):
         if any(key in data for key in ("cold_point", "cold_point_code", "cold_point_label")):
             row.cold_point = _resolve_cold_point(row.site, data.get("cold_point"), external_code=data.get("cold_point_code", ""), name=data.get("cold_point_label", ""))
         _apply_schedule_fields(row, data)
+        if "status" in data:
+            user = getattr(request, "user", None)
+            is_person = bool(user and user.is_authenticated)
+            row.completed_by = user if data["status"] == HaccpScheduleStatus.DONE and is_person else None
         row.save()
         log_audit_event(
             action="HACCP_SCHEDULE_UPDATED",

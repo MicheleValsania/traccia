@@ -203,6 +203,37 @@ class HaccpApiTests(TestCase):
         self.assertEqual(asset.metadata.get("capture_mode"), "continuous_camera")
 
 
+    def test_done_schedule_records_who_validated_it(self):
+        user = User.objects.create_user(username="cleaning-op", password="test123", first_name="Marco", last_name="Rossi")
+        Membership.objects.create(user=user, site=self.site, role=MembershipRole.OPERATOR)
+        row = HaccpSchedule.objects.create(
+            site=self.site,
+            task_type="cleaning",
+            title="Plan de travail · Nettoyage",
+            starts_at=timezone.now(),
+            metadata={"cleaning_steps": ["Laver", "Rincer"]},
+        )
+        self.client.force_authenticate(user=user)
+        url = f"/api/v1/haccp/schedules/{row.id}/"
+        # A name sent by the client is ignored: only the session counts.
+        resp = self.client.patch(url, {"status": "done", "completed_by": "Someone else"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["completed_by_name"], "Marco Rossi")
+        row.refresh_from_db()
+        self.assertEqual(row.completed_by, user)
+        self.assertEqual(row.metadata["cleaning_steps"], ["Laver", "Rincer"])
+        listed = self.client.get(f"/api/v1/haccp/schedules/?site={self.site.id}&task_type=cleaning").json()["results"]
+        self.assertEqual(listed[0]["completed_by_name"], "Marco Rossi")
+        # Reopened: no longer done, nobody completed it.
+        resp = self.client.patch(url, {"status": "planned"}, format="json")
+        self.assertIsNone(resp.json()["completed_by_name"])
+        # Done through the integration key (CookOps office validation): no person recorded.
+        self.client.force_authenticate(user=None)
+        self.client.credentials(HTTP_X_API_KEY="test-haccp-key", HTTP_X_ORGANIZATION_ID=str(self.organization.id))
+        resp = self.client.patch(url, {"status": "done"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIsNone(resp.json()["completed_by_name"])
+
     def test_sync_endpoints_and_schedule_crud(self):
         sector_external_id = uuid.uuid4()
         point_external_id = uuid.uuid4()

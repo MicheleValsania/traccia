@@ -320,6 +320,7 @@ export async function fetchHaccpSchedules(
         status: String(row.status ?? "planned") as HaccpSchedule["status"],
         metadata: (row.metadata ?? {}) as Record<string, unknown>,
         completed_at: row.completed_at == null ? null : String(row.completed_at),
+        completed_by_name: row.completed_by_name == null ? null : String(row.completed_by_name),
       }))
     : [];
 }

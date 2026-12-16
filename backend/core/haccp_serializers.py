@@ -237,7 +237,14 @@ def serialize_schedule(row: HaccpSchedule) -> dict:
         "status": row.status,
         "metadata": row.metadata or {},
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "completed_by_name": _person_name(row.completed_by),
     }
+
+
+def _person_name(user) -> str | None:
+    if not user:
+        return None
+    return user.get_full_name().strip() or user.email or None
 
 
 def serialize_label_profile(profile: LabelProfile) -> dict:

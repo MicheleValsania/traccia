@@ -22,6 +22,31 @@ function isDue(row: HaccpSchedule): boolean {
   return !Number.isNaN(startsAt.getTime()) && startsAt <= endOfToday;
 }
 
+type SiteProduct = { product?: string; dilution?: string; contact_time?: string };
+
+// The cleaning sheet CookOps sends with each task: steps, products, who does it and who checks it.
+function sheetOf(row: HaccpSchedule) {
+  const meta = row.metadata || {};
+  const steps = Array.isArray(meta.cleaning_steps) ? meta.cleaning_steps.map(String).filter(Boolean) : [];
+  const products = Array.isArray(meta.cleaning_products) ? meta.cleaning_products.map(String).filter(Boolean) : [];
+  const siteProducts = (meta.cleaning_site_products && typeof meta.cleaning_site_products === "object"
+    ? meta.cleaning_site_products
+    : {}) as Record<string, SiteProduct>;
+  return {
+    procedure: String(meta.cleaning_procedure || ""),
+    steps,
+    products,
+    siteProducts,
+    executedBy: String(meta.cleaning_executed_by || ""),
+    checkedBy: String(meta.cleaning_checked_by || ""),
+  };
+}
+
+function officeValidator(row: HaccpSchedule): string {
+  const stamp = (row.metadata || {}).office_validation as { validated_by?: unknown } | undefined;
+  return String(stamp?.validated_by || "");
+}
+
 function formatDateTime(value: string | null): string {
   if (!value) return "-";
   return new Date(value).toLocaleString();
@@ -31,6 +56,8 @@ export function CleaningScreen(props: Props) {
   const { t } = useI18n();
   const [loading, setLoading] = React.useState(false);
   const [schedules, setSchedules] = React.useState<HaccpSchedule[]>([]);
+  // Tasks whose cleaning sheet is unfolded.
+  const [openSheets, setOpenSheets] = React.useState<Record<string, boolean>>({});
   const [selectedSector, setSelectedSector] = React.useState<string>("all");
   const [selectedIds, setSelectedIds] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
@@ -91,7 +118,7 @@ export function CleaningScreen(props: Props) {
     const groups = new Map<string, HaccpSchedule[]>();
     for (const row of filteredRows) {
       const key = row.sector || row.sector_label || row.area || "site";
-      const label = row.sector_label || row.area || "Intero sito";
+      const label = row.sector_label || row.area || t("cleaning.site_label");
       const bucket = groups.get(key) || [];
       bucket.push({ ...row, sector_label: label });
       groups.set(key, bucket);
@@ -192,17 +219,60 @@ export function CleaningScreen(props: Props) {
             </Pressable>
             {rows.map((row) => {
               const selected = !!selectedIds[row.id];
+              const sheet = sheetOf(row);
+              const hasSheet = sheet.steps.length > 0 || sheet.products.length > 0 || Boolean(sheet.executedBy || sheet.checkedBy);
+              const isOpen = !!openSheets[row.id];
               return (
-                <Pressable key={row.id} style={appStyles.listItem} onPress={() => toggleSelected(row.id)}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={appStyles.listTitle}>{row.title}</Text>
-                    <Text style={appStyles.listMeta}>{row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label")}</Text>
-                    <Text style={appStyles.listMeta}>{t("cleaning.planned", { value: formatDateTime(row.starts_at) })}</Text>
-                  </View>
-                  <View style={[appStyles.statusPill, selected ? appStyles.statusResolved : appStyles.statusPending]}>
-                    <Text style={selected ? appStyles.statusResolvedText : appStyles.statusPendingText}>{selected ? t("cleaning.selected") : t("cleaning.excluded")}</Text>
-                  </View>
-                </Pressable>
+                <View key={row.id}>
+                  <Pressable style={appStyles.listItem} onPress={() => toggleSelected(row.id)}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={appStyles.listTitle}>{row.title}</Text>
+                      <Text style={appStyles.listMeta}>{row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label")}</Text>
+                      <Text style={appStyles.listMeta}>{t("cleaning.planned", { value: formatDateTime(row.starts_at) })}</Text>
+                    </View>
+                    <View style={[appStyles.statusPill, selected ? appStyles.statusResolved : appStyles.statusPending]}>
+                      <Text style={selected ? appStyles.statusResolvedText : appStyles.statusPendingText}>{selected ? t("cleaning.selected") : t("cleaning.excluded")}</Text>
+                    </View>
+                  </Pressable>
+                  {hasSheet ? (
+                    <Pressable
+                      style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+                      onPress={() => setOpenSheets((current) => ({ ...current, [row.id]: !current[row.id] }))}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: isOpen }}
+                    >
+                      <Text style={appStyles.buttonSecondaryText}>{isOpen ? t("cleaning.sheet_hide") : t("cleaning.sheet_show")}</Text>
+                    </Pressable>
+                  ) : null}
+                  {hasSheet && isOpen ? (
+                    <View style={{ gap: 6, paddingVertical: 8 }}>
+                      {sheet.procedure ? <Text style={appStyles.listTitle}>{sheet.procedure}</Text> : null}
+                      {sheet.steps.map((step, index) => (
+                        <Text key={`${row.id}-step-${index}`} style={appStyles.listMeta}>{`${index + 1}. ${step}`}</Text>
+                      ))}
+                      {sheet.products.length ? (
+                        <View style={{ gap: 2 }}>
+                          <Text style={appStyles.listTitle}>{t("cleaning.sheet_products")}</Text>
+                          {sheet.products.map((type) => {
+                            const used = sheet.siteProducts[type] || {};
+                            const details = [used.dilution, used.contact_time].filter(Boolean).join(", ");
+                            const label = t(`cleaning.product.${type}`);
+                            return (
+                              <Text key={`${row.id}-product-${type}`} style={appStyles.listMeta}>
+                                {`• ${label === `cleaning.product.${type}` ? type : label}${used.product ? ` : ${used.product}` : ""}${details ? ` (${details})` : ""}`}
+                              </Text>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                      {sheet.executedBy || sheet.checkedBy ? (
+                        <Text style={appStyles.listMeta}>
+                          {t("cleaning.sheet_roles", { executed: sheet.executedBy || "-", checked: sheet.checkedBy || "-" })}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
               );
             })}
           </View>
@@ -220,10 +290,16 @@ export function CleaningScreen(props: Props) {
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={appStyles.listTitle}>{row.title}</Text>
                 <Text style={appStyles.listMeta}>{row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label")}</Text>
-                <Text style={appStyles.listMeta}>{t("cleaning.validated_at", { value: formatDateTime(row.completed_at) })}</Text>
+                <Text style={appStyles.listMeta}>
+                  {row.completed_by_name
+                    ? t("cleaning.validated_by", { name: row.completed_by_name, value: formatDateTime(row.completed_at) })
+                    : officeValidator(row)
+                      ? t("cleaning.validated_office", { name: officeValidator(row), value: formatDateTime(row.completed_at) })
+                      : t("cleaning.validated_at", { value: formatDateTime(row.completed_at) })}
+                </Text>
               </View>
               <View style={[appStyles.statusPill, appStyles.statusResolved]}>
-                <Text style={appStyles.statusResolvedText}>Done</Text>
+                <Text style={appStyles.statusResolvedText}>{t("cleaning.done")}</Text>
               </View>
             </View>
           ))

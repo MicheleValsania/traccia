@@ -469,6 +469,8 @@ class HaccpSchedule(models.Model):
     status = models.CharField(max_length=16, choices=HaccpScheduleStatus.choices, default=HaccpScheduleStatus.PLANNED)
     metadata = models.JSONField(default=dict, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Who marked it done, from the authenticated session (never from the request body).
+    completed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="completed_haccp_schedules")
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_haccp_schedules")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
