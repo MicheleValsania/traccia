@@ -126,6 +126,17 @@ The former local Django token login remains available temporarily for rollback
 and administrative recovery. The mobile client uses CookOps sessions. Internal
 CookOps calls must send both `X-API-Key` and `X-Organization-ID`.
 
+## Shared kitchen phone
+
+- A manager signed in on the phone (own CookOps account, or the historic access) opens Settings and chooses
+  "Utiliser comme téléphone de cuisine". CookOps pairs the phone (`POST /api/v1/kitchen/devices/`) and the
+  manager's session is replaced by the phone's own token, which can only read.
+- Every change goes through `request()` in `mobile/src/api.ts`: on the kitchen phone it asks who is signing
+  (`src/components/KitchenPersonGate.tsx`: name, then 4-digit PIN checked by CookOps) and sends the change
+  with that person's 15-minute session, so `completed_by` is the real person. The person stays selected for
+  3 minutes after their last change (`src/kitchen.ts`); tapping the name in the top bar switches person.
+- PINs are created on the CookOps Équipe page; phones are removed there too.
+
 ## Documentation priority
 
 Read in this order:

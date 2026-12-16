@@ -20,6 +20,7 @@ import {
   TemperatureRoute,
 } from "./types";
 import { translate } from "./i18n";
+import { clearPerson, isKitchenMode, requirePerson } from "./kitchen";
 
 export type AlertResolutionReason = Exclude<AlertItem["resolved_reason"], "" | undefined | null>;
 
@@ -54,6 +55,25 @@ function withAuth(token: string, init?: RequestInit): RequestInit {
       ...((init?.headers as Record<string, string>) || {}),
     },
   };
+}
+
+/**
+ * Every call to Traccia goes through here. On the shared kitchen phone, a change (anything but a read)
+ * is signed by a person: their short session replaces the phone's own, which can only read.
+ */
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  const method = String(init?.method || "GET").toUpperCase();
+  if (!isKitchenMode() || method === "GET" || method === "HEAD") {
+    return fetch(url, init);
+  }
+  const person = await requirePerson();
+  const headers = { ...((init?.headers as Record<string, string>) || {}), Authorization: `Bearer ${person.token}` };
+  const response = await fetch(url, { ...(init || {}), headers });
+  if (response.status === 401) {
+    // Session over or person deactivated: the next change asks for the PIN again.
+    clearPerson();
+  }
+  return response;
 }
 
 /** Error carrying the HTTP status, so callers can tell an expired session (401) from a network problem. */
@@ -91,7 +111,7 @@ export async function loginToken(email: string, password: string, remember = fal
 }
 
 export async function fetchMe(token: string): Promise<MeResponse> {
-  const response = await fetch(`${API_BASE}/auth/me`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/auth/me`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new ApiStatusError(details || translate("api.me_failed"), response.status);
@@ -100,7 +120,7 @@ export async function fetchMe(token: string): Promise<MeResponse> {
 }
 
 export async function fetchInventorySectors(token: string, siteCode: string): Promise<InventorySector[]> {
-  const response = await fetch(`${API_BASE}/inventory/sectors?site_code=${encodeURIComponent(siteCode)}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/inventory/sectors?site_code=${encodeURIComponent(siteCode)}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento settori inventario fallito.");
@@ -111,7 +131,7 @@ export async function fetchInventorySectors(token: string, siteCode: string): Pr
 export async function fetchInventoryStockPoints(token: string, siteCode: string, sectorId?: string): Promise<InventoryStockPoint[]> {
   const query = new URLSearchParams({ site_code: siteCode });
   if (sectorId) query.set("sector_id", sectorId);
-  const response = await fetch(`${API_BASE}/inventory/stock-points?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/inventory/stock-points?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento punti stock fallito.");
@@ -128,7 +148,7 @@ export async function fetchInventoryProducts(
   if (params?.q) query.set("q", params.q);
   if (params?.category) query.set("category", params.category);
   if (params?.supplierId) query.set("supplier_id", params.supplierId);
-  const response = await fetch(`${API_BASE}/inventory/products?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/inventory/products?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento prodotti inventario fallito.");
@@ -138,7 +158,7 @@ export async function fetchInventoryProducts(
 }
 
 export async function fetchInventorySessions(token: string, siteCode: string): Promise<InventorySession[]> {
-  const response = await fetch(`${API_BASE}/inventory/sessions?site_code=${encodeURIComponent(siteCode)}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/inventory/sessions?site_code=${encodeURIComponent(siteCode)}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento sessioni inventario fallito.");
@@ -153,7 +173,7 @@ export async function createInventorySession(params: {
   label?: string;
   countScope?: "site" | "sector" | "point";
 }): Promise<InventorySession> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/inventory/sessions`,
     withAuth(params.token, {
       method: "POST",
@@ -173,7 +193,7 @@ export async function createInventorySession(params: {
 }
 
 export async function fetchInventorySessionDetail(token: string, siteCode: string, sessionId: string): Promise<InventorySession> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/inventory/sessions/${encodeURIComponent(sessionId)}?site_code=${encodeURIComponent(siteCode)}`,
     withAuth(token, { method: "GET" }),
   );
@@ -196,7 +216,7 @@ export async function saveInventorySessionLines(params: {
     line_order?: number;
   }>;
 }): Promise<{ saved_count: number; lines: InventorySessionLine[] }> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/inventory/sessions/${encodeURIComponent(params.sessionId)}/lines/bulk-upsert`,
     withAuth(params.token, {
       method: "POST",
@@ -214,7 +234,7 @@ export async function saveInventorySessionLines(params: {
 }
 
 export async function fetchInventorySessionSuggestions(token: string, siteCode: string, sessionId: string): Promise<InventorySuggestions> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/inventory/sessions/${encodeURIComponent(sessionId)}/suggestions?site_code=${encodeURIComponent(siteCode)}`,
     withAuth(token, { method: "GET" }),
   );
@@ -226,7 +246,7 @@ export async function fetchInventorySessionSuggestions(token: string, siteCode: 
 }
 
 export async function deleteInventorySessionLine(params: { token: string; siteCode: string; sessionId: string; lineId: string }): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/inventory/sessions/${encodeURIComponent(params.sessionId)}/lines/${encodeURIComponent(params.lineId)}?site_code=${encodeURIComponent(params.siteCode)}`,
     withAuth(params.token, { method: "DELETE" }),
   );
@@ -237,7 +257,7 @@ export async function deleteInventorySessionLine(params: { token: string; siteCo
 }
 
 export async function fetchHaccpSectors(token: string, siteCode: string): Promise<ColdSector[]> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/v1/haccp/sectors/?site=${encodeURIComponent(siteCode)}`,
     withAuth(token, { method: "GET" }),
   );
@@ -262,7 +282,7 @@ export async function fetchHaccpSectors(token: string, siteCode: string): Promis
 export async function fetchHaccpColdPoints(token: string, siteCode: string, sectorId?: string): Promise<ColdPoint[]> {
   const query = new URLSearchParams({ site: siteCode });
   if (sectorId) query.set("sector", sectorId);
-  const response = await fetch(`${API_BASE}/v1/haccp/cold-points/?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/v1/haccp/cold-points/?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento punti freddo HACCP fallito.");
@@ -293,7 +313,7 @@ export async function fetchHaccpSchedules(
 ): Promise<HaccpSchedule[]> {
   const query = new URLSearchParams({ site: siteCode });
   if (taskType) query.set("task_type", taskType);
-  const response = await fetch(`${API_BASE}/v1/haccp/schedules/?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/v1/haccp/schedules/?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento planning HACCP fallito.");
@@ -330,7 +350,7 @@ export async function updateHaccpScheduleStatus(
   scheduleId: string,
   statusValue: HaccpSchedule["status"],
 ): Promise<HaccpSchedule> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/v1/haccp/schedules/${scheduleId}/`,
     withAuth(token, { method: "PATCH", body: JSON.stringify({ status: statusValue }) }),
   );
@@ -354,7 +374,7 @@ export async function captureLabelPhoto(params: {
     file_mime_type: params.fileMimeType,
     file_b64: params.fileBase64,
   };
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/capture/label-photo`,
     withAuth(params.token, { method: "POST", body: JSON.stringify(payload) }),
   );
@@ -382,7 +402,7 @@ export async function fetchActiveLotsSearch(params: {
   if (params.category) query.set("category", params.category);
   query.set("limit", String(params.limit ?? 30));
 
-  const response = await fetch(`${API_BASE}/lots/active-search?${query.toString()}`, withAuth(params.token, { method: "GET" }));
+  const response = await request(`${API_BASE}/lots/active-search?${query.toString()}`, withAuth(params.token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Ricerca lotti attivi fallita.");
@@ -391,7 +411,7 @@ export async function fetchActiveLotsSearch(params: {
 }
 
 export async function fetchLabelProfiles(token: string, siteCode: string): Promise<LabelProfile[]> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/labels/profiles?site_code=${encodeURIComponent(siteCode)}`,
     withAuth(token, { method: "GET" }),
   );
@@ -415,7 +435,7 @@ export async function createLabelProfile(params: {
   allergenText?: string;
   isActive?: boolean;
 }): Promise<LabelProfile> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/labels/profiles`,
     withAuth(params.token, {
       method: "POST",
@@ -464,7 +484,7 @@ export async function updateLabelProfile(params: {
   if (params.allergenText !== undefined) body.allergen_text = params.allergenText;
   if (params.isActive !== undefined) body.is_active = params.isActive;
 
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/labels/profiles/${params.profileId}`,
     withAuth(params.token, { method: "PUT", body: JSON.stringify(body) }),
   );
@@ -482,7 +502,7 @@ export async function requestLabelPrint(params: {
   lotId?: string;
   copies: number;
 }): Promise<LabelPrintJob> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/labels/print`,
     withAuth(params.token, {
       method: "POST",
@@ -515,7 +535,7 @@ export function reportTemperatureCsvUrl(siteCode: string): string {
 }
 
 export async function fetchAlerts(token: string, siteCode: string): Promise<AlertItem[]> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/alerts?site_code=${siteCode}&due_only=1&include_resolved=0`,
     withAuth(token, { method: "GET" }),
   );
@@ -544,7 +564,7 @@ export async function captureTemperaturePreview(params: {
     device_type: params.deviceType || undefined,
     cold_point_id: params.coldPointId || undefined,
   };
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/temperatures/capture-preview`,
     withAuth(params.token, { method: "POST", body: JSON.stringify(payload) }),
   );
@@ -586,7 +606,7 @@ export async function confirmTemperatureReading(params: {
     manual_deviation_reason: params.manualDeviationReason || "",
     corrective_action: params.correctiveAction || "",
   };
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/temperatures/confirm`,
     withAuth(params.token, { method: "POST", body: JSON.stringify(payload) }),
   );
@@ -609,7 +629,7 @@ export async function fetchTemperatureReadings(
   });
   if (options?.sectorId) query.set("sector_id", options.sectorId);
   if (options?.coldPointId) query.set("cold_point_id", options.coldPointId);
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/temperatures?${query.toString()}`,
     withAuth(token, { method: "GET" }),
   );
@@ -621,7 +641,7 @@ export async function fetchTemperatureReadings(
 }
 
 export async function fetchColdSectors(token: string, siteCode: string): Promise<ColdSector[]> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-sectors?site_code=${encodeURIComponent(siteCode)}`,
     withAuth(token, { method: "GET" }),
   );
@@ -638,7 +658,7 @@ export async function createColdSector(params: {
   name: string;
   sortOrder?: number;
 }): Promise<ColdSector> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-sectors`,
     withAuth(params.token, {
       method: "POST",
@@ -663,7 +683,7 @@ export async function updateColdSector(params: {
   sortOrder?: number;
   isActive?: boolean;
 }): Promise<ColdSector> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-sectors/${params.sectorId}`,
     withAuth(params.token, {
       method: "PUT",
@@ -684,7 +704,7 @@ export async function updateColdSector(params: {
 export async function fetchColdPoints(token: string, siteCode: string, sectorId?: string): Promise<ColdPoint[]> {
   const query = new URLSearchParams({ site_code: siteCode });
   if (sectorId) query.set("sector_id", sectorId);
-  const response = await fetch(`${API_BASE}/cold-points?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/cold-points?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento punti freddo fallito.");
@@ -700,7 +720,7 @@ export async function createColdPoint(params: {
   deviceType: "FRIDGE" | "FREEZER" | "COLD_ROOM" | "OTHER";
   sortOrder?: number;
 }): Promise<ColdPoint> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-points`,
     withAuth(params.token, {
       method: "POST",
@@ -729,7 +749,7 @@ export async function updateColdPoint(params: {
   sortOrder?: number;
   isActive?: boolean;
 }): Promise<ColdPoint> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-points/${params.pointId}`,
     withAuth(params.token, {
       method: "PUT",
@@ -750,7 +770,7 @@ export async function updateColdPoint(params: {
 }
 
 export async function deleteColdPoint(token: string, pointId: string): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/cold-points/${pointId}`,
     withAuth(token, { method: "DELETE" }),
   );
@@ -763,7 +783,7 @@ export async function deleteColdPoint(token: string, pointId: string): Promise<v
 export async function fetchTemperatureRoutes(token: string, siteCode: string, sectorId?: string): Promise<TemperatureRoute[]> {
   const query = new URLSearchParams({ site_code: siteCode });
   if (sectorId) query.set("sector_id", sectorId);
-  const response = await fetch(`${API_BASE}/temperature-routes?${query.toString()}`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/temperature-routes?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento sequenze temperature fallito.");
@@ -772,7 +792,7 @@ export async function fetchTemperatureRoutes(token: string, siteCode: string, se
 }
 
 export async function fetchTemperatureRouteSequence(token: string, routeId: string): Promise<TemperatureRoute> {
-  const response = await fetch(`${API_BASE}/temperature-routes/${routeId}/sequence`, withAuth(token, { method: "GET" }));
+  const response = await request(`${API_BASE}/temperature-routes/${routeId}/sequence`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
     const details = await response.text();
     throw new Error(details || "Caricamento sequenza route fallito.");
@@ -786,7 +806,7 @@ export async function updateAlertStatus(
   status: "RESOLVED",
   resolvedReason: AlertResolutionReason,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE}/alerts/${alertId}/status`,
     withAuth(token, { method: "POST", body: JSON.stringify({ status, resolved_reason: resolvedReason }) }),
   );
@@ -797,3 +817,69 @@ export async function updateAlertStatus(
 }
 
 
+
+
+// --- Shared kitchen phone (CookOps) ------------------------------------------------------------------
+
+export type KitchenPeopleResponse = {
+  device: { id: string; label: string; site_name: string | null };
+  people: Array<{ id: string; first_name: string; last_name: string }>;
+};
+
+async function cookopsError(response: Response, fallbackKey: string): Promise<Error> {
+  let code = "";
+  try {
+    const body = (await response.json()) as { code?: string };
+    code = body.code || "";
+  } catch {
+    // Not JSON: keep the generic message.
+  }
+  const known = ["pin_invalid", "pin_locked", "role_forbidden", "unknown_site"];
+  return new ApiStatusError(translate(known.includes(code) ? `kitchen.error.${code}` : fallbackKey), response.status);
+}
+
+/** Pair this phone as the kitchen phone, with the session of the manager signed in now. Returns the phone token. */
+export async function pairKitchenPhone(token: string, siteCode: string, label: string): Promise<{ token: string; label: string }> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${COOKOPS_API_BASE}/kitchen/devices/`,
+      withAuth(token, { method: "POST", body: JSON.stringify({ site_code: siteCode, label }) }),
+    );
+  } catch {
+    throw new Error(translate("kitchen.error.offline"));
+  }
+  if (!response.ok) throw await cookopsError(response, "kitchen.error.pair_failed");
+  const body = (await response.json()) as { token: string; device: { label: string } };
+  return { token: body.token, label: body.device.label };
+}
+
+export async function fetchKitchenPeople(deviceToken: string): Promise<KitchenPeopleResponse> {
+  let response: Response;
+  try {
+    response = await fetch(`${COOKOPS_API_BASE}/kitchen/people`, withAuth(deviceToken, { method: "GET" }));
+  } catch {
+    throw new Error(translate("kitchen.error.offline"));
+  }
+  if (!response.ok) throw await cookopsError(response, "kitchen.error.people_failed");
+  return (await response.json()) as KitchenPeopleResponse;
+}
+
+export async function identifyKitchenPerson(
+  deviceToken: string,
+  memberId: string,
+  pin: string,
+): Promise<{ token: string; expiresIn: number; person: { id: string; first_name: string; last_name: string } }> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${COOKOPS_API_BASE}/kitchen/identify`,
+      withAuth(deviceToken, { method: "POST", body: JSON.stringify({ member_id: memberId, pin }) }),
+    );
+  } catch {
+    throw new Error(translate("kitchen.error.offline"));
+  }
+  if (!response.ok) throw await cookopsError(response, "kitchen.error.pin_invalid");
+  const body = (await response.json()) as { token: string; expires_in: number; person: { id: string; first_name: string; last_name: string } };
+  return { token: body.token, expiresIn: body.expires_in, person: body.person };
+}

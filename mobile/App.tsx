@@ -4,9 +4,11 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, SafeAreaView, ScrollView, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-import { ApiStatusError, fetchMe, loginToken } from "./src/api";
+import { ApiStatusError, fetchMe, loginToken, pairKitchenPhone } from "./src/api";
 import { chefsideLogoXml } from "./src/assets/chefsideLogoXml";
 import { AuthCard } from "./src/components/AuthCard";
+import { KitchenPersonGate } from "./src/components/KitchenPersonGate";
+import { clearPerson, currentPerson, setKitchenMode, subscribeKitchen } from "./src/kitchen";
 import { LANGUAGE_OPTIONS, I18nProvider, useI18n } from "./src/i18n";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
 import { CleaningScreen } from "./src/screens/CleaningScreen";
@@ -21,14 +23,17 @@ const SITE_STORAGE_KEY = "traccia.site.code";
 // Remembered session: only the CookOps token and the username, never the password.
 const SESSION_STORAGE_KEY = "traccia.session.v1";
 
-type StoredSession = { token: string; username: string };
+// kitchen: the token is the shared kitchen phone's (it reads; people sign their changes with a PIN).
+type StoredSession = { token: string; username: string; kitchen?: boolean };
 
 async function readStoredSession(): Promise<StoredSession | null> {
   try {
     const raw = await AsyncStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSession>;
-    return typeof parsed.token === "string" && parsed.token ? { token: parsed.token, username: String(parsed.username ?? "") } : null;
+    return typeof parsed.token === "string" && parsed.token
+      ? { token: parsed.token, username: String(parsed.username ?? ""), kitchen: parsed.kitchen === true }
+      : null;
   } catch {
     return null;
   }
@@ -61,6 +66,10 @@ function AppShell() {
   const [remember, setRemember] = useState(true);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [memberships, setMemberships] = useState<MeMembership[]>([]);
+  const [kitchen, setKitchen] = useState(false);
+  const [pairConfirm, setPairConfirm] = useState(false);
+  const [pairing, setPairing] = useState(false);
+  const [, setKitchenTick] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,6 +79,14 @@ function AppShell() {
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
     };
   }, []);
+
+  // Re-render when the person signing on the kitchen phone changes (chosen, switched or timed out).
+  useEffect(() => subscribeKitchen(() => setKitchenTick((value) => value + 1)), []);
+  useEffect(() => {
+    if (!kitchen) return undefined;
+    const timer = setInterval(() => currentPerson(), 15000);
+    return () => clearInterval(timer);
+  }, [kitchen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,6 +121,8 @@ function AppShell() {
         return;
       }
       setUsername(stored.username);
+      setKitchen(stored.kitchen === true);
+      setKitchenMode(stored.kitchen === true);
       setToken(stored.token);
       setSessionChecked(true);
       try {
@@ -111,8 +130,10 @@ function AppShell() {
       } catch (e) {
         if (cancelled) return;
         if (e instanceof ApiStatusError && e.status === 401) {
-          // Expired, or the password changed: sign in again.
+          // Expired, or the password changed, or the kitchen phone was removed: sign in again.
           forgetStoredSession();
+          setKitchen(false);
+          setKitchenMode(false);
           setToken("");
           setMemberships([]);
           setError(t("auth.session_expired"));
@@ -166,8 +187,37 @@ function AppShell() {
     }
   }
 
+  async function pairAsKitchenPhone() {
+    setError("");
+    setPairing(true);
+    try {
+      const site = memberships.find((membership) => membership.site_code === siteCode);
+      const paired = await pairKitchenPhone(token, siteCode, t("kitchen.default_label", { site: site?.site_name || siteCode }));
+      // The manager's own session is dropped: from now on the phone only reads, people sign with their PIN.
+      await AsyncStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ token: paired.token, username: paired.label, kitchen: true }),
+      ).catch(() => {
+        // Without storage the phone stays paired until the app is closed.
+      });
+      setUsername(paired.label);
+      setKitchen(true);
+      setKitchenMode(true);
+      setToken(paired.token);
+      setPairConfirm(false);
+      await refreshProfile(paired.token).catch(() => undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("kitchen.error.pair_failed"));
+    } finally {
+      setPairing(false);
+    }
+  }
+
   function logout() {
     forgetStoredSession();
+    setKitchen(false);
+    setKitchenMode(false);
+    setPairConfirm(false);
     setToken("");
     setError("");
     setMemberships([]);
@@ -188,6 +238,20 @@ function AppShell() {
           <Text style={appStyles.topBarTitle} numberOfLines={1}>
             {memberships.find((membership) => membership.site_code === siteCode)?.site_name || siteCode || "Traccia"}
           </Text>
+          {kitchen ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={currentPerson() ? t("kitchen.switch_person") : t("kitchen.phone")}
+              style={appStyles.kitchenChip}
+              onPress={() => clearPerson()}
+            >
+              <Text style={appStyles.kitchenChipText} numberOfLines={1}>
+                {currentPerson()
+                  ? `\u{1F464} ${currentPerson()?.firstName ?? ""}${currentPerson()?.lastName ? ` ${currentPerson()?.lastName.slice(0, 1)}.` : ""}`
+                  : `\u{1F37D}\uFE0F ${t("kitchen.phone_short")}`}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityLabel={t("tab.camera")}
             style={[appStyles.topBarButton, activeTab === "camera" ? appStyles.topBarButtonActive : undefined]}
@@ -250,7 +314,9 @@ function AppShell() {
         {token && activeTab === "settings" ? (
           <View style={appStyles.card}>
             <Text style={appStyles.sectionTitle}>{t("settings.title")}</Text>
-            <Text style={appStyles.tokenPreview}>{t("settings.user", { value: username })}</Text>
+            <Text style={appStyles.tokenPreview}>
+              {kitchen ? t("kitchen.settings_paired", { value: username }) : t("settings.user", { value: username })}
+            </Text>
             <Text style={appStyles.tokenPreview}>{t("settings.site", { value: siteCode })}</Text>
             <Text style={appStyles.tokenPreview}>{t("settings.available_sites")}</Text>
             {memberships.length ? (
@@ -303,14 +369,48 @@ function AppShell() {
             >
               <Text style={appStyles.buttonSecondaryText}>{t("settings.reload_sites")}</Text>
             </Pressable>
+            <Text style={appStyles.label}>{t("kitchen.settings_title")}</Text>
+            {kitchen ? (
+              <Text style={appStyles.muted}>{t("kitchen.settings_on")}</Text>
+            ) : (
+              <>
+                <Text style={appStyles.muted}>{t("kitchen.settings_off")}</Text>
+                {pairConfirm ? (
+                  <>
+                    <Text style={appStyles.muted}>{t("kitchen.pair_confirm", { site: siteCode })}</Text>
+                    <Pressable
+                      disabled={pairing || !siteCode}
+                      style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]}
+                      onPress={() => void pairAsKitchenPhone()}
+                    >
+                      <Text style={appStyles.buttonText}>{pairing ? "…" : t("kitchen.pair_yes")}</Text>
+                    </Pressable>
+                    <Pressable
+                      style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+                      onPress={() => setPairConfirm(false)}
+                    >
+                      <Text style={appStyles.buttonSecondaryText}>{t("kitchen.cancel")}</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable
+                    style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+                    onPress={() => setPairConfirm(true)}
+                  >
+                    <Text style={appStyles.buttonSecondaryText}>{t("kitchen.pair")}</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
             <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={logout}>
-              <Text style={appStyles.buttonSecondaryText}>{t("settings.logout")}</Text>
+              <Text style={appStyles.buttonSecondaryText}>{kitchen ? t("kitchen.leave") : t("settings.logout")}</Text>
             </Pressable>
           </View>
         ) : null}
         {error ? <Text style={appStyles.error}>{error}</Text> : null}
       </ScrollView>
 
+      {token && kitchen ? <KitchenPersonGate deviceToken={token} /> : null}
       {token ? (
         <View style={appStyles.bottomNavWrap}>
           {navHint ? <Text style={appStyles.bottomNavHint}>{navHint}</Text> : null}
