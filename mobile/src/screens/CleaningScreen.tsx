@@ -12,10 +12,14 @@ type Props = {
   setError: (value: string) => void;
 };
 
-function startOfTodayIso(): string {
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  return now.toISOString();
+// A cleaning is due when it is planned for today (any time of the day) or earlier and not done yet.
+// The previous rule compared with the start of today, so today's cleanings never showed up.
+function isDue(row: HaccpSchedule): boolean {
+  if (row.status !== "planned" || !row.starts_at) return false;
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const startsAt = new Date(row.starts_at);
+  return !Number.isNaN(startsAt.getTime()) && startsAt <= endOfToday;
 }
 
 function formatDateTime(value: string | null): string {
@@ -54,7 +58,7 @@ export function CleaningScreen(props: Props) {
         setSchedules(scheduleResult.value);
         const dueIds = Object.fromEntries(
           scheduleResult.value
-            .filter((row) => row.status === "planned" && row.starts_at <= startOfTodayIso())
+            .filter(isDue)
             .map((row) => [row.id, true]),
         );
         setSelectedIds(dueIds);
@@ -75,7 +79,7 @@ export function CleaningScreen(props: Props) {
   }
 
   const dueRows = React.useMemo(() => {
-    return schedules.filter((row) => row.status === "planned" && row.starts_at <= startOfTodayIso());
+    return schedules.filter(isDue);
   }, [schedules]);
 
   const filteredRows = React.useMemo(() => {
