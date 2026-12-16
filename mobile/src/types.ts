@@ -155,6 +155,8 @@ export type HaccpSchedule = {
   status: "planned" | "done" | "skipped" | "cancelled";
   metadata: Record<string, unknown>;
   completed_at: string | null;
+  // Who validated it, from the session on the server; null for older tasks or office validation.
+  completed_by_name?: string | null;
 };
 
 export type MeResponse = {

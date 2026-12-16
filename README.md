@@ -139,3 +139,10 @@ Read in this order:
 
 A preservation branch exists for the pre-cleanup state:
 - `archive/pre-cookops-centralization`
+
+## Reviewing the mobile screens in a browser
+
+`react-native-web`, `react-dom` and `@expo/metro-runtime` are dev dependencies, used only to
+review the screens in a browser (`npm run web`, or `npm run export:web` for a static build in
+`mobile/dist-web`). The app used in the kitchen is the native one (Expo Go or a build): camera
+and file features are native-only.
