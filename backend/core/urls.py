@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .controls import ControlPointDetailView, ControlPointListView, ControlRecordListCreateView
 from .non_conformities import NonConformityDetailView, NonConformityListCreateView
 
 from .haccp_views import (
@@ -78,6 +79,9 @@ urlpatterns = [
     path("v1/haccp/temperature-readings/", HaccpTemperatureReadingListView.as_view(), name="haccp-temperature-reading-list"),
     path("v1/haccp/schedules/", HaccpScheduleListCreateView.as_view(), name="haccp-schedule-list-create"),
     path("v1/haccp/non-conformities/", NonConformityListCreateView.as_view(), name="haccp-non-conformity-list"),
+    path("v1/haccp/control-points/", ControlPointListView.as_view(), name="haccp-control-point-list"),
+    path("v1/haccp/control-points/<uuid:point_id>/", ControlPointDetailView.as_view(), name="haccp-control-point-detail"),
+    path("v1/haccp/controls/", ControlRecordListCreateView.as_view(), name="haccp-control-list"),
     path("v1/haccp/non-conformities/<uuid:nc_id>/", NonConformityDetailView.as_view(), name="haccp-non-conformity-detail"),
     path("v1/haccp/schedules/<uuid:schedule_id>/", HaccpScheduleDetailView.as_view(), name="haccp-schedule-detail"),
     path("v1/haccp/ocr-results/", HaccpOcrResultListView.as_view(), name="haccp-ocr-results"),

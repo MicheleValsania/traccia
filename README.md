@@ -146,6 +146,16 @@ API: `GET/POST /api/v1/haccp/non-conformities/?site=…&status=todo|open|closed|
 `PATCH /api/v1/haccp/non-conformities/<id>/` with `action` = close | verify | reopen. From CookOps (integration
 key) `actor_name` names the person, whose role CookOps has checked.
 
+## Regular checks (frying oil)
+
+`ControlPoint` (kind `oil` = a fryer) and records stored as `HaccpSchedule` rows of type `control`, already
+done when recorded, with `result` and `outcome` judged by the server (`core/controls.py`). Oil: one check a
+day per fryer; tester light green / orange / red plus nothing / filtered / changed. Green or oil changed =
+ok, orange = warning, red not changed = non-conformity (opened at once). No synced calendar: the phone shows
+"À contrôler aujourd'hui" until today's check exists. Managers add, rename or hide fryers.
+API: `GET/POST /api/v1/haccp/control-points/`, `PATCH /api/v1/haccp/control-points/<id>/`,
+`GET/POST /api/v1/haccp/controls/?site=…&kind=oil&from=…&to=…`.
+
 ## Documentation priority
 
 Read in this order:

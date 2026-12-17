@@ -238,6 +238,10 @@ def serialize_schedule(row: HaccpSchedule) -> dict:
         "metadata": row.metadata or {},
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
         "completed_by_name": _person_name(row.completed_by),
+        "control_point": str(row.control_point_id) if row.control_point_id else None,
+        "control_point_label": row.control_point.name if row.control_point_id else "",
+        "result": row.result or {},
+        "outcome": row.outcome or "",
     }
 
 

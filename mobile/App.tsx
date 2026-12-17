@@ -8,6 +8,7 @@ import { ApiStatusError, fetchMe, loginToken, pairKitchenPhone } from "./src/api
 import { chefsideLogoXml } from "./src/assets/chefsideLogoXml";
 import { AuthCard } from "./src/components/AuthCard";
 import { KitchenPersonGate } from "./src/components/KitchenPersonGate";
+import { OilChecks } from "./src/components/OilChecks";
 import { clearPerson, currentPerson, setKitchenMode, subscribeKitchen } from "./src/kitchen";
 import { LANGUAGE_OPTIONS, I18nProvider, useI18n } from "./src/i18n";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
@@ -305,6 +306,7 @@ function AppShell() {
         ) : null}
 
         {token && siteCode && activeTab === "camera" ? <CaptureScreen token={token} siteCode={siteCode} loading={loading} setLoading={setLoading} setError={setError} /> : null}
+        {token && siteCode && activeTab === "dashboard" ? <OilChecks siteCode={siteCode} token={token} /> : null}
         {token && siteCode && activeTab === "dashboard" ? <ReportsScreen siteCode={siteCode} token={token} /> : null}
         {token && siteCode && activeTab === "temperatures" ? <TemperatureScreen token={token} siteCode={siteCode} setError={setError} /> : null}
         {token && siteCode && activeTab === "cleaning" ? <CleaningScreen token={token} siteCode={siteCode} setError={setError} /> : null}

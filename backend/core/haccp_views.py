@@ -596,7 +596,7 @@ class HaccpTemperatureReadingListView(APIView):
 
 
 def _schedule_queryset():
-    return HaccpSchedule.objects.select_related("site", "sector", "cold_point", "completed_by")
+    return HaccpSchedule.objects.select_related("site", "sector", "cold_point", "completed_by", "control_point")
 
 
 def _compute_label_dlc_date(*, production_date, shelf_life_value: int, shelf_life_unit: str):
