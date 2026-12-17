@@ -362,6 +362,31 @@ export async function updateHaccpScheduleStatus(
   return (await response.json()) as HaccpSchedule;
 }
 
+/** Report a problem (non-conformity). On the kitchen phone it is signed by the person who types their PIN. */
+export async function reportNonConformity(
+  token: string,
+  params: { siteCode: string; source: "cleaning" | "manual"; title: string; description: string; immediateAction: string; scheduleId?: string },
+): Promise<{ id: string }> {
+  const response = await request(
+    `${API_BASE}/v1/haccp/non-conformities/`,
+    withAuth(token, {
+      method: "POST",
+      body: JSON.stringify({
+        site: params.siteCode,
+        source: params.source,
+        title: params.title,
+        description: params.description,
+        immediate_action: params.immediateAction,
+        schedule: params.scheduleId,
+      }),
+    }),
+  );
+  if (!response.ok) {
+    throw new ApiStatusError(translate("problem.error"), response.status);
+  }
+  return (await response.json()) as { id: string };
+}
+
 export async function captureLabelPhoto(params: {
   token: string;
   siteCode: string;
