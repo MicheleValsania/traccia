@@ -362,50 +362,6 @@ export async function updateHaccpScheduleStatus(
   return (await response.json()) as HaccpSchedule;
 }
 
-// --- Regular checks (frying oil) -------------------------------------------------------------------
-
-export type ControlPoint = { id: string; kind: "oil"; name: string };
-export type ControlRecord = {
-  id: string;
-  control_point: string | null;
-  starts_at: string;
-  completed_by_name: string | null;
-  result: { level?: "green" | "orange" | "red"; action?: "none" | "filtered" | "changed" };
-  outcome: "ok" | "warning" | "nonconform" | "";
-};
-
-export async function fetchControlPoints(token: string, siteCode: string, kind: "oil"): Promise<ControlPoint[]> {
-  const query = new URLSearchParams({ site: siteCode, kind });
-  const response = await request(`${API_BASE}/v1/haccp/control-points/?${query.toString()}`, withAuth(token, { method: "GET" }));
-  if (!response.ok) throw new ApiStatusError(translate("oil.load_error"), response.status);
-  const body = (await response.json()) as { results?: ControlPoint[] };
-  return body.results ?? [];
-}
-
-export async function fetchControlRecords(token: string, siteCode: string, kind: "oil", day: string): Promise<ControlRecord[]> {
-  const query = new URLSearchParams({ site: siteCode, kind, from: day, to: day });
-  const response = await request(`${API_BASE}/v1/haccp/controls/?${query.toString()}`, withAuth(token, { method: "GET" }));
-  if (!response.ok) throw new ApiStatusError(translate("oil.load_error"), response.status);
-  const body = (await response.json()) as { results?: ControlRecord[] };
-  return body.results ?? [];
-}
-
-/** One oil check: tester light and what was done. The server decides the outcome and opens a non-conformity if needed. */
-export async function recordOilCheck(
-  token: string,
-  params: { siteCode: string; pointId: string; level: "green" | "orange" | "red"; action: "none" | "filtered" | "changed" },
-): Promise<ControlRecord> {
-  const response = await request(
-    `${API_BASE}/v1/haccp/controls/`,
-    withAuth(token, {
-      method: "POST",
-      body: JSON.stringify({ site: params.siteCode, control_point: params.pointId, result: { level: params.level, action: params.action } }),
-    }),
-  );
-  if (!response.ok) throw new ApiStatusError(translate("oil.save_error"), response.status);
-  return (await response.json()) as ControlRecord;
-}
-
 export async function captureLabelPhoto(params: {
   token: string;
   siteCode: string;
@@ -927,4 +883,48 @@ export async function identifyKitchenPerson(
   if (!response.ok) throw await cookopsError(response, "kitchen.error.pin_invalid");
   const body = (await response.json()) as { token: string; expires_in: number; person: { id: string; first_name: string; last_name: string } };
   return { token: body.token, expiresIn: body.expires_in, person: body.person };
+}
+
+// --- Regular checks (frying oil) -------------------------------------------------------------------
+
+export type ControlPoint = { id: string; kind: "oil"; name: string };
+export type ControlRecord = {
+  id: string;
+  control_point: string | null;
+  starts_at: string;
+  completed_by_name: string | null;
+  result: { level?: "green" | "orange" | "red"; action?: "none" | "filtered" | "changed" };
+  outcome: "ok" | "warning" | "nonconform" | "";
+};
+
+export async function fetchControlPoints(token: string, siteCode: string, kind: "oil"): Promise<ControlPoint[]> {
+  const query = new URLSearchParams({ site: siteCode, kind });
+  const response = await request(`${API_BASE}/v1/haccp/control-points/?${query.toString()}`, withAuth(token, { method: "GET" }));
+  if (!response.ok) throw new ApiStatusError(translate("oil.load_error"), response.status);
+  const body = (await response.json()) as { results?: ControlPoint[] };
+  return body.results ?? [];
+}
+
+export async function fetchControlRecords(token: string, siteCode: string, kind: "oil", day: string): Promise<ControlRecord[]> {
+  const query = new URLSearchParams({ site: siteCode, kind, from: day, to: day });
+  const response = await request(`${API_BASE}/v1/haccp/controls/?${query.toString()}`, withAuth(token, { method: "GET" }));
+  if (!response.ok) throw new ApiStatusError(translate("oil.load_error"), response.status);
+  const body = (await response.json()) as { results?: ControlRecord[] };
+  return body.results ?? [];
+}
+
+/** One oil check: tester light and what was done. The server decides the outcome and opens a non-conformity if needed. */
+export async function recordOilCheck(
+  token: string,
+  params: { siteCode: string; pointId: string; level: "green" | "orange" | "red"; action: "none" | "filtered" | "changed" },
+): Promise<ControlRecord> {
+  const response = await request(
+    `${API_BASE}/v1/haccp/controls/`,
+    withAuth(token, {
+      method: "POST",
+      body: JSON.stringify({ site: params.siteCode, control_point: params.pointId, result: { level: params.level, action: params.action } }),
+    }),
+  );
+  if (!response.ok) throw new ApiStatusError(translate("oil.save_error"), response.status);
+  return (await response.json()) as ControlRecord;
 }
