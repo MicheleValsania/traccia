@@ -136,6 +136,15 @@ CookOps calls must send both `X-API-Key` and `X-Organization-ID`.
   with that person's 15-minute session, so `completed_by` is the real person. The person stays selected for
   3 minutes after their last change (`src/kitchen.ts`); tapping the name in the top bar switches person.
 - PINs are created on the CookOps Équipe page; phones are removed there too.
+## Non-conformities
+
+`NonConformity` (`core/non_conformities.py`): one list for every source (temperature, cleaning, control,
+reception, manual). A confirmed temperature outside its limits opens one at once, with the action typed on
+the phone as immediate action. Managers (ADMIN, MANAGER, CHEF) close it with the corrective action (cause
+optional), then verify it; it can be reopened. Nothing is deleted; every step goes to the audit log.
+API: `GET/POST /api/v1/haccp/non-conformities/?site=…&status=todo|open|closed|verified|all`,
+`PATCH /api/v1/haccp/non-conformities/<id>/` with `action` = close | verify | reopen. From CookOps (integration
+key) `actor_name` names the person, whose role CookOps has checked.
 
 ## Documentation priority
 

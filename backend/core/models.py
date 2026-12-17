@@ -569,3 +569,60 @@ class AuditLog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("AuditLog is immutable and cannot be deleted.")
+
+
+class NonConformitySource(models.TextChoices):
+    TEMPERATURE = "temperature", "temperature"
+    CLEANING = "cleaning", "cleaning"
+    CONTROL = "control", "control"
+    RECEPTION = "reception", "reception"
+    MANUAL = "manual", "manual"
+
+
+class NonConformityStatus(models.TextChoices):
+    OPEN = "open", "open"
+    CLOSED = "closed", "closed"
+    VERIFIED = "verified", "verified"
+
+
+class NonConformity(models.Model):
+    """A deviation and what was done about it: immediate action on the spot, cause and corrective
+    action when it is closed, then a check by a manager that the correction holds.
+
+    One model for every source (temperatures, cleaning, controls, reception, manual), so the inspector
+    and the chef see a single list.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="non_conformities")
+    source = models.CharField(max_length=16, choices=NonConformitySource.choices)
+    temperature_reading = models.OneToOneField(
+        TemperatureReading, null=True, blank=True, on_delete=models.SET_NULL, related_name="non_conformity"
+    )
+    schedule = models.ForeignKey(
+        HaccpSchedule, null=True, blank=True, on_delete=models.SET_NULL, related_name="non_conformities"
+    )
+    cold_point = models.ForeignKey(ColdPoint, null=True, blank=True, on_delete=models.SET_NULL, related_name="non_conformities")
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    immediate_action = models.TextField(blank=True, default="")
+    status = models.CharField(max_length=16, choices=NonConformityStatus.choices, default=NonConformityStatus.OPEN)
+    opened_at = models.DateTimeField(default=timezone.now)
+    opened_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    root_cause = models.TextField(blank=True, default="")
+    corrective_action = models.TextField(blank=True, default="")
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    verification_note = models.TextField(blank=True, default="")
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verified_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-opened_at"]
+        indexes = [models.Index(fields=["site", "status", "-opened_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.site} - {self.title} ({self.status})"
