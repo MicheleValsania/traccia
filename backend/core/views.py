@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.views import APIView
 
+from .non_conformities import open_for_temperature
 from .models import (
     Alert,
     Asset,
@@ -765,6 +766,14 @@ class TemperatureConfirmView(APIView):
                 "corrective_action": str(data.get("corrective_action", "") or ""),
             },
             created_by=request.user if request.user.is_authenticated else None,
+        )
+
+        # Out of limits: a non-conformity is opened at once, with the action typed on the phone.
+        open_for_temperature(
+            reading,
+            warnings=warnings,
+            immediate_action=str(data.get("corrective_action", "") or ""),
+            user=request.user if request.user.is_authenticated else None,
         )
 
         log_audit_event(

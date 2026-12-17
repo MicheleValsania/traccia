@@ -843,3 +843,110 @@ class HaccpApiTests(TestCase):
         from core.cookops_inventory_views import _cookops_base_url
 
         self.assertEqual(_cookops_base_url(), "https://cookops-production.up.railway.app")
+
+
+class NonConformityTests(TestCase):
+    def setUp(self):
+        from .models import ColdSector
+
+        self.client = APIClient()
+        self.organization = Organization.objects.create(name="NC org", slug="nc-org")
+        self.site = Site.objects.create(organization=self.organization, code="NC", name="NC site")
+        sector = ColdSector.objects.create(site=self.site, name="Cuisine")
+        self.point = ColdPoint.objects.create(
+            site=self.site, sector=sector, name="Frigo 1", device_type="FRIDGE", min_temp_celsius=0, max_temp_celsius=4
+        )
+        self.cook = self._user("cook", MembershipRole.OPERATOR, "Marco", "Rossi")
+        self.chef = self._user("chef", MembershipRole.MANAGER, "Michele", "Valsania")
+
+    def _user(self, username, role, first, last):
+        user = User.objects.create_user(username=username, password="x", first_name=first, last_name=last)
+        Membership.objects.create(user=user, site=self.site, role=role)
+        return user
+
+    def _reading(self, value, action=""):
+        self.client.force_authenticate(user=self.cook)
+        return self.client.post(
+            "/api/temperatures/confirm",
+            {
+                "site_code": "NC",
+                "cold_point_id": str(self.point.id),
+                "confirmed_temperature_celsius": value,
+                "source": "MANUAL_PRESET",
+                "corrective_action": action,
+            },
+            format="json",
+        )
+
+    def _list(self, status_filter="todo"):
+        return self.client.get(f"/api/v1/haccp/non-conformities/?site=NC&status={status_filter}").json()["results"]
+
+    def test_reading_in_limits_opens_nothing(self):
+        self.assertEqual(self._reading("3.0").status_code, 201)
+        self.assertEqual(self._list(), [])
+
+    def test_reading_out_of_limits_opens_one_with_the_phone_action(self):
+        self.assertEqual(self._reading("9.5", "Produits déplacés en chambre froide").status_code, 201)
+        rows = self._list()
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["source"], row["status"], row["title"]), ("temperature", "open", "Frigo 1"))
+        self.assertEqual(row["immediate_action"], "Produits déplacés en chambre froide")
+        self.assertEqual(row["metadata"]["temperature_celsius"], "9.50")
+        self.assertEqual(row["opened_by_name"], "Marco Rossi")
+
+    def test_close_then_verify_by_a_manager_only(self):
+        self._reading("9.5")
+        nc_id = self._list()[0]["id"]
+        url = f"/api/v1/haccp/non-conformities/{nc_id}/"
+        # The cook cannot close.
+        self.assertEqual(self.client.patch(url, {"action": "close", "corrective_action": "x"}, format="json").status_code, 403)
+        self.client.force_authenticate(user=self.chef)
+        self.assertEqual(self.client.patch(url, {"action": "verify"}, format="json").json()["code"], "not_closed")
+        self.assertEqual(self.client.patch(url, {"action": "close"}, format="json").json()["code"], "corrective_required")
+        closed = self.client.patch(
+            url, {"action": "close", "root_cause": "Joint de porte usé", "corrective_action": "Joint remplacé"}, format="json"
+        ).json()
+        self.assertEqual((closed["status"], closed["closed_by_name"]), ("closed", "Michele Valsania"))
+        verified = self.client.patch(url, {"action": "verify", "verification_note": "Relevés OK 3 jours"}, format="json").json()
+        self.assertEqual(verified["status"], "verified")
+        self.assertEqual(self._list(), [])
+        self.assertEqual(len(self._list("all")), 1)
+        reopened = self.client.patch(url, {"action": "reopen"}, format="json").json()
+        self.assertEqual((reopened["status"], reopened["verified_at"]), ("open", None))
+
+    def test_manual_report_for_a_cleaning(self):
+        self.client.force_authenticate(user=self.cook)
+        response = self.client.post(
+            "/api/v1/haccp/non-conformities/",
+            {"site": "NC", "source": "cleaning", "title": "Plancha non nettoyée", "description": "Dégraissant épuisé"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["source"], "cleaning")
+
+    @override_settings(INTERNAL_API_KEY="nc-key")
+    def test_cookops_closes_and_names_the_person(self):
+        self._reading("9.5")
+        nc_id = self._list()[0]["id"]
+        self.client.force_authenticate(user=None)
+        self.client.credentials(HTTP_X_API_KEY="nc-key", HTTP_X_ORGANIZATION_ID=str(self.organization.id))
+        closed = self.client.patch(
+            f"/api/v1/haccp/non-conformities/{nc_id}/",
+            {"action": "close", "corrective_action": "Joint remplacé", "actor_name": "Michele Valsania"},
+            format="json",
+        ).json()
+        self.assertEqual(closed["closed_by_name"], "Michele Valsania")
+        other = Organization.objects.create(name="O2", slug="o2")
+        self.client.credentials(HTTP_X_API_KEY="nc-key", HTTP_X_ORGANIZATION_ID=str(other.id))
+        self.assertEqual(
+            self.client.patch(f"/api/v1/haccp/non-conformities/{nc_id}/", {"action": "verify"}, format="json").status_code, 403
+        )
+
+    def test_other_organization_sees_nothing(self):
+        self._reading("9.5")
+        other_org = Organization.objects.create(name="Other", slug="other")
+        Site.objects.create(organization=other_org, code="OT", name="Other site")
+        stranger = User.objects.create_user(username="stranger", password="x")
+        self.client.force_authenticate(user=stranger)
+        self.assertEqual(self.client.get("/api/v1/haccp/non-conformities/?site=NC").status_code, 403)
