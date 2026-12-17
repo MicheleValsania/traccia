@@ -445,6 +445,7 @@ class HaccpTaskType(models.TextChoices):
     LABEL_PRINT = "label_print", "label_print"
     TEMPERATURE_REGISTER = "temperature_register", "temperature_register"
     CLEANING = "cleaning", "cleaning"
+    CONTROL = "control", "control"
 
 
 class HaccpScheduleStatus(models.TextChoices):
@@ -452,6 +453,33 @@ class HaccpScheduleStatus(models.TextChoices):
     DONE = "done", "done"
     SKIPPED = "skipped", "skipped"
     CANCELLED = "cancelled", "cancelled"
+
+
+class ControlKind(models.TextChoices):
+    OIL = "oil", "oil"
+
+
+class ControlPoint(models.Model):
+    """Something checked on a regular basis that is not a cold point: a fryer (oil), later others.
+
+    The kind decides what is measured and how the result is judged (see core/controls.py).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    site = models.ForeignKey(Site, on_delete=models.CASCADE, related_name="control_points")
+    kind = models.CharField(max_length=24, choices=ControlKind.choices)
+    name = models.CharField(max_length=120)
+    sort_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        unique_together = ("site", "kind", "name")
+
+    def __str__(self) -> str:
+        return f"{self.site} - {self.name}"
 
 
 class HaccpSchedule(models.Model):
@@ -471,6 +499,12 @@ class HaccpSchedule(models.Model):
     completed_at = models.DateTimeField(null=True, blank=True)
     # Who marked it done, from the authenticated session (never from the request body).
     completed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="completed_haccp_schedules")
+    # Controls (task_type "control"): what was checked, the values recorded and the result judged by the server.
+    control_point = models.ForeignKey(
+        ControlPoint, null=True, blank=True, on_delete=models.SET_NULL, related_name="records"
+    )
+    result = models.JSONField(default=dict, blank=True)
+    outcome = models.CharField(max_length=16, blank=True, default="")
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_haccp_schedules")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -950,3 +950,66 @@ class NonConformityTests(TestCase):
         stranger = User.objects.create_user(username="stranger", password="x")
         self.client.force_authenticate(user=stranger)
         self.assertEqual(self.client.get("/api/v1/haccp/non-conformities/?site=NC").status_code, 403)
+
+
+class OilControlTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.organization = Organization.objects.create(name="Oil org", slug="oil-org")
+        self.site = Site.objects.create(organization=self.organization, code="OIL", name="Oil site")
+        self.cook = User.objects.create_user(username="cook-oil", password="x", first_name="Marco", last_name="Rossi")
+        Membership.objects.create(user=self.cook, site=self.site, role=MembershipRole.OPERATOR)
+        self.chef = User.objects.create_user(username="chef-oil", password="x")
+        Membership.objects.create(user=self.chef, site=self.site, role=MembershipRole.MANAGER)
+
+    def _fryer(self, name="Friteuse 1"):
+        self.client.force_authenticate(user=self.chef)
+        return self.client.post("/api/v1/haccp/control-points/", {"site": "OIL", "kind": "oil", "name": name}, format="json")
+
+    def _check(self, point_id, level, action="none"):
+        self.client.force_authenticate(user=self.cook)
+        return self.client.post(
+            "/api/v1/haccp/controls/",
+            {"site": "OIL", "control_point": point_id, "result": {"level": level, "action": action}},
+            format="json",
+        )
+
+    def _ncs(self):
+        self.client.force_authenticate(user=self.chef)
+        return self.client.get("/api/v1/haccp/non-conformities/?site=OIL").json()["results"]
+
+    def test_only_managers_add_fryers(self):
+        self.client.force_authenticate(user=self.cook)
+        refused = self.client.post("/api/v1/haccp/control-points/", {"site": "OIL", "kind": "oil", "name": "F"}, format="json")
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(self._fryer().status_code, 201)
+
+    def test_outcomes_follow_the_chef_rules(self):
+        point = self._fryer().json()["id"]
+        cases = [("green", "none", "ok"), ("orange", "filtered", "warning"), ("red", "changed", "ok"), ("red", "filtered", "nonconform")]
+        for level, action, expected in cases:
+            response = self._check(point, level, action)
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.json()["outcome"], expected, (level, action))
+            self.assertEqual(response.json()["completed_by_name"], "Marco Rossi")
+        ncs = self._ncs()
+        self.assertEqual(len(ncs), 1)
+        self.assertEqual((ncs[0]["source"], ncs[0]["metadata"]["level"], ncs[0]["metadata"]["action"]), ("control", "red", "filtered"))
+
+    def test_invalid_values_and_hidden_fryers_are_refused(self):
+        point = self._fryer().json()["id"]
+        self.assertEqual(self._check(point, "blue").json()["code"], "invalid_result")
+        self.client.force_authenticate(user=self.chef)
+        self.client.patch(f"/api/v1/haccp/control-points/{point}/", {"is_active": False}, format="json")
+        self.assertEqual(self._check(point, "green").status_code, 400)
+        listed = self.client.get("/api/v1/haccp/control-points/?site=OIL&kind=oil").json()["results"]
+        self.assertEqual(listed, [])
+
+    def test_records_list_and_isolation(self):
+        point = self._fryer().json()["id"]
+        self._check(point, "green")
+        rows = self.client.get("/api/v1/haccp/controls/?site=OIL&kind=oil").json()["results"]
+        self.assertEqual([(r["control_point_label"], r["result"]["level"]) for r in rows], [("Friteuse 1", "green")])
+        stranger = User.objects.create_user(username="stranger-oil", password="x")
+        self.client.force_authenticate(user=stranger)
+        self.assertEqual(self.client.get("/api/v1/haccp/controls/?site=OIL").status_code, 403)
