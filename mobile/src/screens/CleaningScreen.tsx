@@ -14,6 +14,21 @@ type Props = {
 
 // A cleaning is due when it is planned for today (any time of the day) or earlier and not done yet.
 // The previous rule compared with the start of today, so today's cleanings never showed up.
+const WINDOW_DAYS = 7;
+
+function localDay(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Tasks of the last WINDOW_DAYS days up to today: enough for late cleanings and the register. */
+function cleaningWindow(): { from: string; to: string } {
+  const today = new Date();
+  const from = new Date(today);
+  from.setDate(today.getDate() - WINDOW_DAYS);
+  return { from: localDay(from), to: localDay(today) };
+}
+
 function isDue(row: HaccpSchedule): boolean {
   if (row.status !== "planned" || !row.starts_at) return false;
   const endOfToday = new Date();
@@ -74,7 +89,8 @@ export function CleaningScreen(props: Props) {
     try {
       const [sectorResult, scheduleResult] = await Promise.allSettled([
         fetchHaccpSectors(props.token, props.siteCode),
-        fetchHaccpSchedules(props.token, props.siteCode, "cleaning"),
+        // Only the last days: late tasks and the register, not the whole history of the site.
+        fetchHaccpSchedules(props.token, props.siteCode, "cleaning", cleaningWindow()),
       ]);
 
       if (sectorResult.status === "fulfilled") {
@@ -83,12 +99,8 @@ export function CleaningScreen(props: Props) {
 
       if (scheduleResult.status === "fulfilled") {
         setSchedules(scheduleResult.value);
-        const dueIds = Object.fromEntries(
-          scheduleResult.value
-            .filter(isDue)
-            .map((row) => [row.id, true]),
-        );
-        setSelectedIds(dueIds);
+        // Nothing is ticked in advance: each person ticks what they actually cleaned.
+        setSelectedIds({});
         setInfoMessage(t("cleaning.loaded", { count: scheduleResult.value.length }));
       } else {
         setSchedules([]);
@@ -142,8 +154,11 @@ export function CleaningScreen(props: Props) {
     setSelectedIds((current) => ({ ...current, [id]: !current[id] }));
   }
 
+  const selectedCount = filteredRows.filter((row) => selectedIds[row.id]).length;
+
+  // ids: the tasks to validate, already chosen by the person (ticked rows, or a whole sector on purpose).
   async function markSchedulesDone(ids: string[], message: string) {
-    const uniqueIds = Array.from(new Set(ids)).filter((id) => selectedIds[id]);
+    const uniqueIds = Array.from(new Set(ids));
     if (!uniqueIds.length) {
       setInfoMessage(t("cleaning.select_none"));
       return;
@@ -183,11 +198,11 @@ export function CleaningScreen(props: Props) {
           ))}
         </View>
         <Pressable
-          style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, saving ? { opacity: 0.6 } : undefined]}
-          disabled={saving}
-          onPress={() => void markSchedulesDone(filteredRows.map((row) => row.id), t("cleaning.validated"))}
+          style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, saving || !selectedCount ? { opacity: 0.5 } : undefined]}
+          disabled={saving || !selectedCount}
+          onPress={() => void markSchedulesDone(filteredRows.filter((row) => selectedIds[row.id]).map((row) => row.id), t("cleaning.validated"))}
         >
-          <Text style={appStyles.buttonText}>{saving ? t("cleaning.validating") : t("cleaning.validate_selected")}</Text>
+          <Text style={appStyles.buttonText}>{saving ? t("cleaning.validating") : t("cleaning.validate_selected", { count: selectedCount })}</Text>
         </Pressable>
         <Pressable
           style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
@@ -215,7 +230,7 @@ export function CleaningScreen(props: Props) {
               disabled={saving}
               onPress={() => void markSchedulesDone(groupIds, t("cleaning.validated_group", { value: groupLabel }))}
             >
-              <Text style={appStyles.buttonSecondaryText}>{t("cleaning.validate_sector")}</Text>
+              <Text style={appStyles.buttonSecondaryText}>{t("cleaning.validate_sector", { count: groupIds.length })}</Text>
             </Pressable>
             {rows.map((row) => {
               const selected = !!selectedIds[row.id];

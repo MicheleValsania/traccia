@@ -290,8 +290,9 @@ export async function fetchHaccpSchedules(
   token: string,
   siteCode: string,
   taskType?: "label_print" | "temperature_register" | "cleaning",
+  window?: { from: string; to: string },
 ): Promise<HaccpSchedule[]> {
-  const query = new URLSearchParams({ site: siteCode });
+  const query = new URLSearchParams({ site: siteCode, ...(window ?? {}) });
   if (taskType) query.set("task_type", taskType);
   const response = await fetch(`${API_BASE}/v1/haccp/schedules/?${query.toString()}`, withAuth(token, { method: "GET" }));
   if (!response.ok) {
