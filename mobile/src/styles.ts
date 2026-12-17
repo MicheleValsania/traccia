@@ -277,6 +277,16 @@ export const appStyles = StyleSheet.create({
   },
   topBarButtonActive: { backgroundColor: COLORS.primarySoft },
   topBarIcon: { fontSize: fs(22) },
+  kitchenChip: {
+    maxWidth: 150,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+  },
+  kitchenChipText: { color: COLORS.text, fontSize: fs(14), fontWeight: "600", fontFamily: FONT },
 
   chipWithDelete: { flexDirection: "row", alignItems: "center", gap: 4 },
   chipDelete: {
