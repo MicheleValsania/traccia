@@ -33,7 +33,10 @@ function buildApiBase(): string {
     return "http://127.0.0.1:8000/api";
   }
   const normalized = raw.replace(/\/+$/, "");
-  return normalized.endsWith("/api") ? normalized : `${normalized}/api`;
+  // A bare host gets "/api"; an address whose path already goes through /api (".../api" or the merged
+  // CookOps backend ".../api/traccia") is used as is.
+  const path = normalized.replace(/^[a-z]+:\/\/[^/]+/i, "");
+  return /^\/api(\/|$)/.test(path) ? normalized : `${normalized}/api`;
 }
 
 export const API_BASE = buildApiBase();
