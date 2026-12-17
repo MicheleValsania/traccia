@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
+import { ReportProblem } from "../components/ReportProblem";
 import { fetchHaccpSchedules, fetchHaccpSectors, updateHaccpScheduleStatus } from "../api";
 import { useI18n } from "../i18n";
 import { appStyles } from "../styles";
@@ -73,6 +74,7 @@ export function CleaningScreen(props: Props) {
   const [schedules, setSchedules] = React.useState<HaccpSchedule[]>([]);
   // Tasks whose cleaning sheet is unfolded.
   const [openSheets, setOpenSheets] = React.useState<Record<string, boolean>>({});
+  const [reportingId, setReportingId] = React.useState<string | null>(null);
   const [selectedSector, setSelectedSector] = React.useState<string>("all");
   const [selectedIds, setSelectedIds] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
@@ -259,6 +261,23 @@ export function CleaningScreen(props: Props) {
                       <Text style={appStyles.buttonSecondaryText}>{isOpen ? t("cleaning.sheet_hide") : t("cleaning.sheet_show")}</Text>
                     </Pressable>
                   ) : null}
+                  {reportingId === row.id ? (
+                    <ReportProblem
+                      token={props.token}
+                      siteCode={props.siteCode}
+                      title={row.title}
+                      scheduleId={row.id}
+                      onCancel={() => setReportingId(null)}
+                      onDone={(message) => {
+                        setReportingId(null);
+                        setInfoMessage(message);
+                      }}
+                    />
+                  ) : (
+                    <Pressable accessibilityRole="button" style={{ paddingVertical: 6 }} onPress={() => setReportingId(row.id)}>
+                      <Text style={appStyles.linkText}>{t("problem.open")}</Text>
+                    </Pressable>
+                  )}
                   {hasSheet && isOpen ? (
                     <View style={{ gap: 6, paddingVertical: 8 }}>
                       {sheet.procedure ? <Text style={appStyles.listTitle}>{sheet.procedure}</Text> : null}
