@@ -295,6 +295,13 @@ export function InventoryScreen(props: Props) {
             <Text style={appStyles.buttonText}>{creating ? t("inventory.processing") : t("inv.start")}</Text>
           </Pressable>
         ) : null}
+        {/* Zones and points are set up in CookOps: reload them without leaving the screen. */}
+        <Pressable
+          style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+          onPress={() => void load()}
+        >
+          <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
+        </Pressable>
       </View>
     );
   }
@@ -322,6 +329,12 @@ export function InventoryScreen(props: Props) {
         </View>
       ) : null}
       {session.sector ? <Text style={appStyles.warn}>{t("inv.partial_session")}</Text> : null}
+        <Pressable
+          style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+          onPress={() => void load()}
+        >
+          <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
+        </Pressable>
 
       <Text style={appStyles.label}>{t("inv.zone")}</Text>
       <View style={appStyles.tabsRow}>
