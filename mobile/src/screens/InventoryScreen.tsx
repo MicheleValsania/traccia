@@ -12,6 +12,7 @@ import {
   fetchInventoryStockPoints,
   saveInventorySessionLines,
 } from "../api";
+import { ChoiceSelect } from "../components/ChoiceSelect";
 import { displayProductName, formatQuantity } from "../format";
 import { useI18n } from "../i18n";
 import { appStyles } from "../styles";
@@ -337,13 +338,15 @@ export function InventoryScreen(props: Props) {
         </Pressable>
 
       <Text style={appStyles.label}>{t("inv.zone")}</Text>
-      <View style={appStyles.tabsRow}>
-        {sectors.map((sector) => (
-          <Pressable key={sector.id} style={chip(zoneId === sector.id)} onPress={() => selectZone(sector.id)}>
-            <Text style={[appStyles.tabText, zoneId === sector.id ? appStyles.tabTextActive : undefined]}>{sector.name}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {/* One line whatever the number of zones (buttons pushed the count far down the screen). */}
+      <ChoiceSelect
+        value={zoneId}
+        options={sectors.map((sector) => ({ value: sector.id, label: sector.name }))}
+        onChange={selectZone}
+        title={t("inv.zone")}
+        placeholder={t("inv.choose_zone")}
+        cancelLabel={t("inv.cancel")}
+      />
 
       <Text style={appStyles.label}>{t("inv.point")}</Text>
       <View style={appStyles.tabsRow}>
@@ -362,6 +365,24 @@ export function InventoryScreen(props: Props) {
       {pointId ? (
         <>
           <Text style={appStyles.infoText}>{t("inv.progress", { done: countedHere, total: rows.length })}</Text>
+          {/* Search above the list: below it, the suggestions ended up under the keyboard. */}
+          <Text style={appStyles.label}>{t("inv.add_product")}</Text>
+          <TextInput
+            style={appStyles.input}
+            value={search}
+            onChangeText={setSearch}
+            placeholder={t("inv.search_placeholder")}
+            placeholderTextColor="#8aa29e"
+          />
+          {results.map((product) => (
+            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
+              <View style={{ flex: 1 }}>
+                <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
+                <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
+              </View>
+              <Text style={appStyles.linkText}>+</Text>
+            </Pressable>
+          ))}
 
           {rows.length === 0 ? <Text style={appStyles.muted}>{t("inv.point_empty")}</Text> : null}
           {rows.map((product) => {
@@ -403,23 +424,6 @@ export function InventoryScreen(props: Props) {
             );
           })}
 
-          <Text style={appStyles.label}>{t("inv.add_product")}</Text>
-          <TextInput
-            style={appStyles.input}
-            value={search}
-            onChangeText={setSearch}
-            placeholder={t("inv.search_placeholder")}
-            placeholderTextColor="#8aa29e"
-          />
-          {results.map((product) => (
-            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
-              <View style={{ flex: 1 }}>
-                <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
-                <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
-              </View>
-              <Text style={appStyles.linkText}>+</Text>
-            </Pressable>
-          ))}
         </>
       ) : (
         <Text style={appStyles.muted}>{t("inv.choose_point")}</Text>

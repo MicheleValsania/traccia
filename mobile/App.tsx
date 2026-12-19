@@ -269,7 +269,11 @@ function AppShell() {
           </Pressable>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}>
+      <ScrollView
+        contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}
+        // A tap on a suggestion must select it even with the keyboard open (not only close the keyboard).
+        keyboardShouldPersistTaps="handled"
+      >
         {!token && sessionChecked ? (
           <View style={appStyles.authLanding}>
             <View style={appStyles.authLogoCard}>
