@@ -362,6 +362,24 @@ export function InventoryScreen(props: Props) {
       {pointId ? (
         <>
           <Text style={appStyles.infoText}>{t("inv.progress", { done: countedHere, total: rows.length })}</Text>
+          {/* Search above the list: below it, the suggestions ended up under the keyboard. */}
+          <Text style={appStyles.label}>{t("inv.add_product")}</Text>
+          <TextInput
+            style={appStyles.input}
+            value={search}
+            onChangeText={setSearch}
+            placeholder={t("inv.search_placeholder")}
+            placeholderTextColor="#8aa29e"
+          />
+          {results.map((product) => (
+            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
+              <View style={{ flex: 1 }}>
+                <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
+                <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
+              </View>
+              <Text style={appStyles.linkText}>+</Text>
+            </Pressable>
+          ))}
 
           {rows.length === 0 ? <Text style={appStyles.muted}>{t("inv.point_empty")}</Text> : null}
           {rows.map((product) => {
@@ -403,23 +421,6 @@ export function InventoryScreen(props: Props) {
             );
           })}
 
-          <Text style={appStyles.label}>{t("inv.add_product")}</Text>
-          <TextInput
-            style={appStyles.input}
-            value={search}
-            onChangeText={setSearch}
-            placeholder={t("inv.search_placeholder")}
-            placeholderTextColor="#8aa29e"
-          />
-          {results.map((product) => (
-            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
-              <View style={{ flex: 1 }}>
-                <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
-                <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
-              </View>
-              <Text style={appStyles.linkText}>+</Text>
-            </Pressable>
-          ))}
         </>
       ) : (
         <Text style={appStyles.muted}>{t("inv.choose_point")}</Text>
