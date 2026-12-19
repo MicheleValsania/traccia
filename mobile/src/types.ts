@@ -167,7 +167,15 @@ export type MeResponse = {
 
 export type MeMembership = MeResponse["memberships"][number];
 
-export type LabelTemplateType = "RAW_MATERIAL" | "PREPARATION" | "TRANSFORMATION";
+export type LabelTemplateType =
+  | "PREPARATION"
+  | "VACUUM"
+  | "FREEZE"
+  | "THAW"
+  | "OPENING"
+  | "TAKEAWAY"
+  | "RAW_MATERIAL"
+  | "TRANSFORMATION";
 export type LabelShelfLifeUnit = "hours" | "days" | "months";
 
 export type LabelProfile = {
@@ -183,6 +191,8 @@ export type LabelProfile = {
   show_internal_lot: boolean;
   show_supplier_lot: boolean;
   allergen_text: string;
+  /** Sensitive product: each print creates a production lot (CookOps). */
+  creates_production_lot?: boolean;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -197,6 +207,12 @@ export type LabelPrintJob = {
   lot_internal_code: string;
   production_date: string;
   dlc_date: string;
+  produced_at?: string | null;
+  dlc_at?: string | null;
+  label_name?: string;
+  template_type?: string;
+  production_lot_code?: string;
+  origin_lot_codes?: string[];
   copies: number;
   payload: Record<string, unknown>;
   created_at: string;

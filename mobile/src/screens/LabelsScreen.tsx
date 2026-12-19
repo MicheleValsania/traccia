@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
 import { fetchActiveLotsSearch, fetchLabelProfiles, requestLabelPrint } from "../api";
+import { ChoiceSelect } from "../components/ChoiceSelect";
 import { useI18n } from "../i18n";
-import { ActiveLotSearchItem, LabelProfile } from "../types";
+import { KitchenCancelled } from "../kitchen";
+import { flushLabelQueue, isNetworkError, queueLabelPrint, queuedLabelPrints } from "../labelQueue";
 import { appStyles } from "../styles";
+import { ActiveLotSearchItem, LabelPrintJob, LabelProfile } from "../types";
 
 type Props = {
   token: string;
@@ -12,247 +15,315 @@ type Props = {
   setError: (value: string) => void;
 };
 
-function normalizeCategoryName(value: string | null | undefined, fallback: string) {
-  const cleanValue = (value || "").trim();
-  return cleanValue || fallback;
+/** Kinds where the origin lot matters (raw material packed, frozen, thawed): the lot search opens by itself. */
+const ORIGIN_KINDS = new Set(["VACUUM", "FREEZE", "THAW", "RAW_MATERIAL", "TRANSFORMATION"]);
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function dayText(date: Date) {
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+function momentText(date: Date) {
+  return `${dayText(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function isoDayText(iso: string) {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
+
+/** Same rule as the server (apps/traccia/labels.py), for the preview only: the server's answer is what counts. */
+function previewUseBy(producedAt: Date, profile: LabelProfile): { date: Date; withTime: boolean } {
+  const value = profile.shelf_life_value || 1;
+  if (profile.shelf_life_unit === "hours") return { date: new Date(producedAt.getTime() + value * 3600_000), withTime: true };
+  const date = new Date(producedAt.getFullYear(), producedAt.getMonth(), producedAt.getDate());
+  if (profile.shelf_life_unit === "months") {
+    const day = date.getDate();
+    date.setDate(1);
+    date.setMonth(date.getMonth() + value);
+    const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    date.setDate(Math.min(day, last));
+  } else {
+    date.setDate(date.getDate() + value);
+  }
+  return { date, withTime: false };
 }
 
 export function LabelsScreen(props: Props) {
   const { t } = useI18n();
   const [profiles, setProfiles] = useState<LabelProfile[]>([]);
-  const [loadingProfiles, setLoadingProfiles] = useState(false);
-  const [selectedProfileId, setSelectedProfileId] = useState<string>("");
-  const [selectedCategory, setSelectedCategory] = useState("");
-  const [useOriginLot, setUseOriginLot] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [profileId, setProfileId] = useState("");
+  const [labelName, setLabelName] = useState("");
+  const [producedAt, setProducedAt] = useState(() => new Date());
+  const [copies, setCopies] = useState(1);
   const [lotQuery, setLotQuery] = useState("");
   const [lotResults, setLotResults] = useState<ActiveLotSearchItem[]>([]);
-  const [selectedLotId, setSelectedLotId] = useState("");
-  const [searchingLots, setSearchingLots] = useState(false);
-  const [copies, setCopies] = useState("1");
-  const [printResult, setPrintResult] = useState("");
+  const [origins, setOrigins] = useState<ActiveLotSearchItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [lastJob, setLastJob] = useState<LabelPrintJob | null>(null);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [notice, setNotice] = useState("");
 
-  const groupedProfiles = useMemo(() => {
-    const buckets: Record<string, LabelProfile[]> = {};
-    profiles.forEach((profile) => {
-      const bucketName = normalizeCategoryName(profile.category, t("labels.uncategorized"));
-      if (!buckets[bucketName]) buckets[bucketName] = [];
-      buckets[bucketName].push(profile);
-    });
-    return buckets;
-  }, [profiles]);
+  const activeProfiles = useMemo(() => profiles.filter((item) => item.is_active !== false), [profiles]);
+  const profile = useMemo(() => activeProfiles.find((item) => item.id === profileId) ?? null, [activeProfiles, profileId]);
+  const showOrigins = Boolean(profile && (profile.creates_production_lot || ORIGIN_KINDS.has(profile.template_type)));
 
-  const categoryOptions = useMemo(
-    () => Object.keys(groupedProfiles).sort((a, b) => a.localeCompare(b)),
-    [groupedProfiles],
+  const ruleText = useCallback(
+    (item: LabelProfile) => t(`labels.rule.${item.shelf_life_unit}`, { n: item.shelf_life_value }),
+    [t],
   );
 
-  const sessionProfiles = useMemo(() => {
-    if (!selectedCategory) return profiles;
-    return groupedProfiles[selectedCategory] || [];
-  }, [groupedProfiles, profiles, selectedCategory]);
+  const refreshQueue = useCallback(async () => {
+    setQueuedCount((await queuedLabelPrints(props.siteCode)).length);
+  }, [props.siteCode]);
 
-  const selectedProfile = useMemo(
-    () => profiles.find((profile) => profile.id === selectedProfileId) || null,
-    [profiles, selectedProfileId],
-  );
+  const sendQueue = useCallback(async () => {
+    const result = await flushLabelQueue(props.token, props.siteCode);
+    setQueuedCount(result.remaining);
+    if (result.sent.length) setNotice(t("labels.queue_sent", { count: result.sent.length }));
+    if (result.refused.length) {
+      props.setError(t("labels.queue_refused", { count: result.refused.length, detail: (result.refused[0]?.message ?? "").slice(0, 160) }));
+    }
+  }, [props, t]);
 
-  async function loadProfiles(preferredProfileId?: string) {
-    setLoadingProfiles(true);
+  const load = useCallback(async () => {
+    setLoading(true);
     props.setError("");
     try {
       const rows = await fetchLabelProfiles(props.token, props.siteCode);
       setProfiles(rows);
-      const nextSelectedId = preferredProfileId && rows.some((row) => row.id === preferredProfileId)
-        ? preferredProfileId
-        : selectedProfileId && rows.some((row) => row.id === selectedProfileId)
-          ? selectedProfileId
-          : rows[0]?.id || "";
-      setSelectedProfileId(nextSelectedId);
-      const nextProfile = rows.find((row) => row.id === nextSelectedId) || rows[0] || null;
-      setSelectedCategory(nextProfile ? normalizeCategoryName(nextProfile.category, t("labels.uncategorized")) : "");
+      setProfileId((current) => (rows.some((row) => row.id === current && row.is_active !== false) ? current : rows.find((row) => row.is_active !== false)?.id ?? ""));
     } catch (e) {
       props.setError(e instanceof Error ? e.message : t("labels.load_error"));
     } finally {
-      setLoadingProfiles(false);
+      setLoading(false);
     }
-  }
+    await refreshQueue();
+    // Back online: what was recorded without network goes out now.
+    if ((await queuedLabelPrints(props.siteCode)).length) await sendQueue();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.token, props.siteCode]);
 
   useEffect(() => {
     if (!props.token) return;
-    void loadProfiles();
-  }, [props.token, props.siteCode]);
+    void load();
+  }, [props.token, props.siteCode, load]);
+
+  function chooseProfile(id: string) {
+    setProfileId(id);
+    setLabelName("");
+    setOrigins([]);
+    setLotResults([]);
+    setLastJob(null);
+  }
+
+  function shiftTime(minutes: number) {
+    setProducedAt((current) => {
+      const next = new Date(current.getTime() + minutes * 60_000);
+      return next.getTime() > Date.now() ? new Date() : next;
+    });
+  }
 
   async function searchLots() {
-    setSearchingLots(true);
+    setSearching(true);
     props.setError("");
     try {
-      const rows = await fetchActiveLotsSearch({
-        token: props.token,
-        siteCode: props.siteCode,
-        q: lotQuery.trim() || undefined,
-        limit: 20,
-      });
-      setLotResults(rows);
-      if (selectedLotId && !rows.some((row) => row.id === selectedLotId)) {
-        setSelectedLotId("");
-      }
+      setLotResults(await fetchActiveLotsSearch({ token: props.token, siteCode: props.siteCode, q: lotQuery.trim() || undefined, limit: 15 }));
     } catch (e) {
       props.setError(e instanceof Error ? e.message : t("labels.search_error"));
     } finally {
-      setSearchingLots(false);
+      setSearching(false);
     }
   }
 
-  async function printLabels() {
-    if (!selectedProfile) {
+  async function record() {
+    if (!profile) {
       props.setError(t("labels.select_profile"));
       return;
     }
-    const copiesNum = Number.parseInt(copies, 10);
-    if (!Number.isFinite(copiesNum) || copiesNum < 1) {
-      props.setError(t("labels.invalid_copies"));
-      return;
-    }
-    if (useOriginLot && !selectedLotId) {
-      props.setError(t("labels.select_origin_lot"));
-      return;
-    }
+    setSaving(true);
+    setNotice("");
     props.setError("");
-    setPrintResult("");
+    const request = {
+      profileId: profile.id,
+      copies,
+      producedAt: producedAt.toISOString(),
+      labelName: labelName.trim(),
+      originLotIds: origins.map((lot) => lot.id),
+    };
     try {
-      const job = await requestLabelPrint({
-        token: props.token,
-        siteCode: props.siteCode,
-        profileId: selectedProfile.id,
-        lotId: useOriginLot ? selectedLotId : undefined,
-        copies: copiesNum,
-      });
-      setPrintResult(t("labels.print_ready", { copies: job.copies, production: job.production_date, dlc: job.dlc_date }));
+      const job = await requestLabelPrint({ token: props.token, siteCode: props.siteCode, ...request });
+      setLastJob(job);
+      setNotice(t("labels.recorded", { count: job.copies }));
+      setLabelName("");
+      setOrigins([]);
+      setCopies(1);
+      setProducedAt(new Date());
     } catch (e) {
-      props.setError(e instanceof Error ? e.message : t("labels.print_error"));
+      if (e instanceof KitchenCancelled) return;
+      if (isNetworkError(e)) {
+        await queueLabelPrint({ siteCode: props.siteCode, profileName: profile.name, ...request });
+        await refreshQueue();
+        setNotice(t("labels.queued"));
+      } else {
+        props.setError(e instanceof Error ? e.message : t("labels.print_error"));
+      }
+    } finally {
+      setSaving(false);
     }
   }
+
+  const useBy = profile ? previewUseBy(producedAt, profile) : null;
+  const madeKey = profile && ["FREEZE", "THAW", "OPENING", "VACUUM"].includes(profile.template_type) ? `labels.made.${profile.template_type}` : "labels.made.default";
 
   return (
     <View style={appStyles.card}>
       <Text style={appStyles.sectionTitle}>{t("labels.title")}</Text>
-      <Text style={appStyles.tokenPreview}>{t("labels.site", { value: props.siteCode })}</Text>
-      <Text style={appStyles.tokenPreview}>{t("labels.subtitle")}</Text>
+      {/* Result first: below, it would be under the tab bar. */}
+      {notice ? <Text style={appStyles.success}>{notice}</Text> : null}
+      {lastJob ? (
+        <View style={appStyles.draftRow}>
+          <Text style={appStyles.listTitle}>{lastJob.label_name || lastJob.profile_name}</Text>
+          <Text style={appStyles.listMeta}>
+            {t(lastJob.template_type === "FREEZE" ? "labels.use_by.FREEZE" : "labels.use_by.default", {
+              when: lastJob.dlc_at ? momentText(new Date(lastJob.dlc_at)) : isoDayText(lastJob.dlc_date),
+            })}
+          </Text>
+          {lastJob.production_lot_code ? <Text style={appStyles.listMeta}>{t("labels.lot", { lot: lastJob.production_lot_code })}</Text> : null}
+        </View>
+      ) : null}
 
-      <Pressable
-        style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-        onPress={() => void loadProfiles(selectedProfileId || undefined)}
-        disabled={loadingProfiles}
-      >
-        <Text style={appStyles.buttonSecondaryText}>{loadingProfiles ? t("labels.refreshing_profiles") : t("labels.refresh_profiles")}</Text>
-      </Pressable>
 
-      <Text style={appStyles.label}>{t("labels.categories")}</Text>
-      <View style={appStyles.tabsRow}>
-        {categoryOptions.map((categoryName) => (
-          <Pressable
-            key={categoryName}
-            style={({ pressed }) => [
-              appStyles.tabButton,
-              selectedCategory === categoryName ? appStyles.tabButtonActive : undefined,
-              pressed ? appStyles.tabButtonPressed : undefined,
-            ]}
-            onPress={() => {
-              setSelectedCategory(categoryName);
-              const firstProfile = groupedProfiles[categoryName]?.[0];
-              if (firstProfile) setSelectedProfileId(firstProfile.id);
-            }}
-          >
-            <Text style={[appStyles.tabText, selectedCategory === categoryName ? appStyles.tabTextActive : undefined]}>{categoryName}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {queuedCount ? (
+        <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void sendQueue()}>
+          <Text style={appStyles.buttonSecondaryText}>{t("labels.queue_pending", { count: queuedCount })}</Text>
+        </Pressable>
+      ) : null}
 
-      <Text style={appStyles.label}>{t("labels.available_profiles")}</Text>
-      {loadingProfiles ? <Text style={appStyles.tokenPreview}>{t("labels.loading_profiles")}</Text> : null}
-      {sessionProfiles.length ? (
-        sessionProfiles.map((profile) => (
-          <Pressable
-            key={profile.id}
-            style={({ pressed }) => [
-              appStyles.tabButton,
-              selectedProfileId === profile.id ? appStyles.tabButtonActive : undefined,
-              pressed ? appStyles.tabButtonPressed : undefined,
-            ]}
-            onPress={() => setSelectedProfileId(profile.id)}
-          >
-            <Text style={[appStyles.tabText, selectedProfileId === profile.id ? appStyles.tabTextActive : undefined]}>{profile.name}</Text>
-            <Text style={[appStyles.tokenPreview, selectedProfileId === profile.id ? appStyles.tabTextActive : undefined]}>
-              {profile.shelf_life_value} {profile.shelf_life_unit} | {profile.template_type}
-            </Text>
-          </Pressable>
-        ))
+      <Text style={appStyles.label}>{t("labels.model")}</Text>
+      {activeProfiles.length ? (
+        <ChoiceSelect
+          value={profileId}
+          options={activeProfiles.map((item) => ({ value: item.id, label: `${item.name} · ${ruleText(item)}` }))}
+          onChange={chooseProfile}
+          title={t("labels.model")}
+          placeholder={t("labels.choose_model")}
+          cancelLabel={t("inv.cancel")}
+        />
       ) : (
-        <Text style={appStyles.tokenPreview}>{t("labels.no_profiles_category")}</Text>
+        <Text style={appStyles.muted}>{loading ? t("labels.loading_profiles") : t("labels.no_models")}</Text>
       )}
 
-      <Text style={appStyles.label}>{t("labels.origin_lot")}</Text>
-      <View style={appStyles.tabsRow}>
-        <Pressable
-          style={({ pressed }) => [
-            appStyles.tabButton,
-            useOriginLot ? appStyles.tabButtonActive : undefined,
-            pressed ? appStyles.tabButtonPressed : undefined,
-          ]}
-          onPress={() => setUseOriginLot(true)}
-        >
-          <Text style={[appStyles.tabText, useOriginLot ? appStyles.tabTextActive : undefined]}>{t("labels.select_lot")}</Text>
-        </Pressable>
-        <Pressable
-          style={({ pressed }) => [
-            appStyles.tabButton,
-            !useOriginLot ? appStyles.tabButtonActive : undefined,
-            pressed ? appStyles.tabButtonPressed : undefined,
-          ]}
-          onPress={() => {
-            setUseOriginLot(false);
-            setSelectedLotId("");
-          }}
-        >
-          <Text style={[appStyles.tabText, !useOriginLot ? appStyles.tabTextActive : undefined]}>{t("labels.without_lot")}</Text>
-        </Pressable>
-      </View>
-
-      {useOriginLot ? (
+      {profile ? (
         <>
-          <TextInput style={appStyles.input} value={lotQuery} onChangeText={setLotQuery} placeholder={t("labels.search_lot_placeholder")} />
-          <Pressable
-            style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-            onPress={() => void searchLots()}
-            disabled={searchingLots}
-          >
-            <Text style={appStyles.buttonSecondaryText}>{searchingLots ? t("labels.searching") : t("labels.search_lots")}</Text>
-          </Pressable>
-          {lotResults.map((lot) => (
-            <Pressable
-              key={lot.id}
-              style={({ pressed }) => [
-                appStyles.tabButton,
-                selectedLotId === lot.id ? appStyles.tabButtonActive : undefined,
-                pressed ? appStyles.tabButtonPressed : undefined,
-              ]}
-              onPress={() => setSelectedLotId(lot.id)}
-            >
-              <Text style={[appStyles.tabText, selectedLotId === lot.id ? appStyles.tabTextActive : undefined]}>{lot.display_product_name} | {lot.internal_lot_code}</Text>
-              <Text style={[appStyles.tokenPreview, selectedLotId === lot.id ? appStyles.tabTextActive : undefined]}>
-                {lot.supplier_name || "-"} | DLC {lot.dlc_date || "-"}
-              </Text>
+          <Text style={appStyles.label}>{t("labels.name")}</Text>
+          <TextInput
+            style={appStyles.input}
+            value={labelName}
+            onChangeText={setLabelName}
+            placeholder={profile.name}
+            placeholderTextColor="#8aa29e"
+          />
+
+          <Text style={appStyles.label}>{t(`labels.when.${["FREEZE", "THAW", "OPENING", "VACUUM"].includes(profile.template_type) ? profile.template_type : "default"}`)}</Text>
+          <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
+            <Text style={[appStyles.listTitle, { marginRight: 8 }]}>{momentText(producedAt)}</Text>
+            {[-60, -15].map((minutes) => (
+              <Pressable key={minutes} style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => shiftTime(minutes)}>
+                <Text style={appStyles.tabText}>{minutes === -60 ? "−1 h" : "−15 min"}</Text>
+              </Pressable>
+            ))}
+            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setProducedAt(new Date())}>
+              <Text style={appStyles.tabText}>{t("labels.now")}</Text>
             </Pressable>
-          ))}
+          </View>
+
+          <Text style={appStyles.label}>{t("labels.copies")}</Text>
+          <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
+            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.max(1, n - 1))}>
+              <Text style={[appStyles.tabText, { fontSize: 20 }]}>−</Text>
+            </Pressable>
+            <Text style={[appStyles.listTitle, { minWidth: 40, textAlign: "center", fontSize: 22 }]}>{copies}</Text>
+            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.min(200, n + 1))}>
+              <Text style={[appStyles.tabText, { fontSize: 20 }]}>+</Text>
+            </Pressable>
+          </View>
+
+          {showOrigins ? (
+            <>
+              <Text style={appStyles.label}>{t("labels.origin_lots")}</Text>
+              {origins.map((lot) => (
+                <Pressable key={lot.id} style={appStyles.listItem} onPress={() => setOrigins((prev) => prev.filter((item) => item.id !== lot.id))}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
+                    <Text style={appStyles.listMeta}>{[lot.internal_lot_code, lot.supplier_lot_code, lot.supplier_name].filter(Boolean).join(" · ")}</Text>
+                  </View>
+                  <Text style={appStyles.critical}>✕</Text>
+                </Pressable>
+              ))}
+              <View style={{ gap: 8 }}>
+                <TextInput
+                  style={appStyles.input}
+                  value={lotQuery}
+                  onChangeText={setLotQuery}
+                  onSubmitEditing={() => void searchLots()}
+                  placeholder={t("labels.search_lot_placeholder")}
+                  placeholderTextColor="#8aa29e"
+                  returnKeyType="search"
+                />
+                <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void searchLots()} disabled={searching}>
+                  <Text style={appStyles.buttonSecondaryText}>{searching ? t("labels.searching") : t("labels.search_lots")}</Text>
+                </Pressable>
+              </View>
+              {lotResults
+                .filter((lot) => !origins.some((item) => item.id === lot.id))
+                .map((lot) => (
+                  <Pressable
+                    key={lot.id}
+                    style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]}
+                    onPress={() => setOrigins((prev) => [...prev, lot])}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
+                      <Text style={appStyles.listMeta}>
+                        {[lot.internal_lot_code, lot.supplier_lot_code, lot.dlc_date ? `DLC ${isoDayText(lot.dlc_date)}` : ""].filter(Boolean).join(" · ")}
+                      </Text>
+                    </View>
+                    <Text style={appStyles.linkText}>+</Text>
+                  </Pressable>
+                ))}
+            </>
+          ) : null}
+
+          {/* What the label will say (the server confirms the use-by date and gives the lot). */}
+          <View style={[appStyles.draftRow, { borderWidth: 1, borderStyle: "dashed", borderColor: "#8aa29e", padding: 12, gap: 2 }]}>
+            <Text style={[appStyles.listTitle, { fontSize: 18 }]}>{labelName.trim() || profile.name}</Text>
+            {profile.template_type === "TAKEAWAY" ? (
+              <Text style={appStyles.listMeta}>{t("labels.allergens", { list: profile.allergen_text || t("labels.no_allergens") })}</Text>
+            ) : (
+              <Text style={appStyles.listMeta}>{t(madeKey, { when: momentText(producedAt) })}</Text>
+            )}
+            {useBy ? (
+              <Text style={[appStyles.listTitle, { fontWeight: "700" }]}>
+                {t(profile.template_type === "FREEZE" ? "labels.use_by.FREEZE" : "labels.use_by.default", {
+                  when: useBy.withTime ? momentText(useBy.date) : dayText(useBy.date),
+                })}
+              </Text>
+            ) : null}
+            {profile.storage_instructions ? <Text style={appStyles.listMeta}>{profile.storage_instructions}</Text> : null}
+            {profile.creates_production_lot ? <Text style={appStyles.listMeta}>{t("labels.lot_on_save")}</Text> : null}
+          </View>
+
+          <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]} onPress={() => void record()} disabled={saving}>
+            <Text style={appStyles.buttonText}>{saving ? t("inventory.processing") : t("labels.record")}</Text>
+          </Pressable>
+          <Text style={appStyles.muted}>{t("labels.printer_soon")}</Text>
         </>
       ) : null}
 
-      <Text style={appStyles.label}>{t("labels.copies")}</Text>
-      <TextInput style={appStyles.input} value={copies} onChangeText={setCopies} keyboardType="number-pad" placeholder="1" />
-      <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]} onPress={printLabels} disabled={!selectedProfile}>
-        <Text style={appStyles.buttonText}>{t("labels.print")}</Text>
+      <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void load()} disabled={loading}>
+        <Text style={appStyles.buttonSecondaryText}>{loading ? t("labels.refreshing_profiles") : t("labels.refresh_profiles")}</Text>
       </Pressable>
-      {printResult ? <Text style={appStyles.success}>{printResult}</Text> : null}
     </View>
   );
 }
