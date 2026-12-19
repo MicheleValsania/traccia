@@ -530,6 +530,10 @@ export async function requestLabelPrint(params: {
   profileId: string;
   lotId?: string;
   copies: number;
+  /** ISO time of the preparation (default: now, on the server). */
+  producedAt?: string;
+  labelName?: string;
+  originLotIds?: string[];
 }): Promise<LabelPrintJob> {
   const response = await request(
     `${API_BASE}/labels/print`,
@@ -540,6 +544,9 @@ export async function requestLabelPrint(params: {
         profile_id: params.profileId,
         lot_id: params.lotId || undefined,
         copies: params.copies,
+        produced_at: params.producedAt || undefined,
+        label_name: params.labelName || undefined,
+        origin_lot_ids: params.originLotIds?.length ? params.originLotIds : undefined,
       }),
     }),
   );
