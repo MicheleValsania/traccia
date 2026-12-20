@@ -3,7 +3,8 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 
 import { appStyles } from "../styles";
 
-type Option = { value: string; label: string };
+/** ``group``: options with the same group are listed under one heading (in the order given). */
+type Option = { value: string; label: string; group?: string };
 
 type Props = {
   value: string;
@@ -41,17 +42,19 @@ export function ChoiceSelect({ value, options, onChange, title, placeholder, can
           <View style={styles.sheet}>
             <Text style={styles.title}>{title}</Text>
             <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-              {options.map((option) => (
-                <Pressable
-                  key={option.value}
-                  style={({ pressed }) => [styles.option, option.value === value ? styles.optionActive : undefined, pressed ? styles.pressed : undefined]}
-                  onPress={() => {
-                    setOpen(false);
-                    onChange(option.value);
-                  }}
-                >
-                  <Text style={[styles.optionText, option.value === value ? styles.optionTextActive : undefined]}>{option.label}</Text>
-                </Pressable>
+              {options.map((option, index) => (
+                <React.Fragment key={option.value}>
+                  {option.group && option.group !== options[index - 1]?.group ? <Text style={styles.group}>{option.group}</Text> : null}
+                  <Pressable
+                    style={({ pressed }) => [styles.option, option.value === value ? styles.optionActive : undefined, pressed ? styles.pressed : undefined]}
+                    onPress={() => {
+                      setOpen(false);
+                      onChange(option.value);
+                    }}
+                  >
+                    <Text style={[styles.optionText, option.value === value ? styles.optionTextActive : undefined]}>{option.label}</Text>
+                  </Pressable>
+                </React.Fragment>
               ))}
             </ScrollView>
             <Pressable style={styles.cancel} onPress={() => setOpen(false)}>
@@ -78,6 +81,7 @@ const styles = StyleSheet.create({
   optionActive: { borderColor: "#1b8f89", backgroundColor: "#e6f2f0" },
   optionText: { fontSize: 18, color: "#1a3f3b" },
   optionTextActive: { fontWeight: "700" },
+  group: { fontSize: 13, fontWeight: "700", color: "#5a7370", textTransform: "uppercase", marginTop: 8 },
   pressed: { backgroundColor: "#e6f2f0" },
   cancel: { alignSelf: "center", paddingVertical: 10, paddingHorizontal: 24 },
   cancelText: { color: "#5a7370", fontSize: 16 },

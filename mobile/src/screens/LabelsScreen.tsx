@@ -204,7 +204,10 @@ export function LabelsScreen(props: Props) {
       {activeProfiles.length ? (
         <ChoiceSelect
           value={profileId}
-          options={activeProfiles.map((item) => ({ value: item.id, label: `${item.name} · ${ruleText(item)}` }))}
+          options={[...activeProfiles]
+            // By category, models without one last.
+            .sort((a, b) => Number(!a.category) - Number(!b.category) || (a.category || "").localeCompare(b.category || "") || a.name.localeCompare(b.name))
+            .map((item) => ({ value: item.id, label: `${item.name} · ${ruleText(item)}`, group: item.category || t("labels.uncategorized") }))}
           onChange={chooseProfile}
           title={t("labels.model")}
           placeholder={t("labels.choose_model")}
