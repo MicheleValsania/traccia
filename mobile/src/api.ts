@@ -255,7 +255,7 @@ export async function deleteInventorySessionLine(params: { token: string; siteCo
   );
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(details || translate("inventory.lines_save_error"));
+    throw new ApiStatusError(details || translate("inventory.lines_save_error"), response.status);
   }
 }
 
