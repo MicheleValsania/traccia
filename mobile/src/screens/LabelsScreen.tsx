@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
 import { fetchActiveLotsSearch, fetchLabelProfiles, requestLabelPrint } from "../api";
+import { rememberLabel } from "../recentLabels";
 import { ChoiceSelect } from "../components/ChoiceSelect";
 import { useI18n } from "../i18n";
 import { KitchenCancelled } from "../kitchen";
@@ -13,6 +14,8 @@ type Props = {
   token: string;
   siteCode: string;
   setError: (value: string) => void;
+  /** Template chosen from the home screen's recent labels. */
+  initialProfileId?: string;
 };
 
 /** Kinds where the origin lot matters (raw material packed, frozen, thawed): the lot search opens by itself. */
@@ -52,6 +55,7 @@ export function LabelsScreen(props: Props) {
   const [profiles, setProfiles] = useState<LabelProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [profileId, setProfileId] = useState("");
+  const presetRef = useRef(props.initialProfileId);
   const [labelName, setLabelName] = useState("");
   const [producedAt, setProducedAt] = useState(() => new Date());
   const [copies, setCopies] = useState(1);
@@ -92,7 +96,13 @@ export function LabelsScreen(props: Props) {
     try {
       const rows = await fetchLabelProfiles(props.token, props.siteCode);
       setProfiles(rows);
-      setProfileId((current) => (rows.some((row) => row.id === current && row.is_active !== false) ? current : rows.find((row) => row.is_active !== false)?.id ?? ""));
+      // A template chosen on the home screen wins; otherwise keep the current one or take the first.
+      const preset = presetRef.current;
+      presetRef.current = undefined; // used once: a later refresh keeps the cook's choice
+      setProfileId((current) => {
+        if (preset && rows.some((row) => row.id === preset && row.is_active !== false)) return preset;
+        return rows.some((row) => row.id === current && row.is_active !== false) ? current : rows.find((row) => row.is_active !== false)?.id ?? "";
+      });
     } catch (e) {
       props.setError(e instanceof Error ? e.message : t("labels.load_error"));
     } finally {
@@ -152,6 +162,7 @@ export function LabelsScreen(props: Props) {
       originLotIds: origins.map((lot) => lot.id),
     };
     try {
+      void rememberLabel(props.siteCode, { id: profile.id, name: profile.name });
       const job = await requestLabelPrint({ token: props.token, siteCode: props.siteCode, ...request });
       setLastJob(job);
       setNotice(t("labels.recorded", { count: job.copies }));
