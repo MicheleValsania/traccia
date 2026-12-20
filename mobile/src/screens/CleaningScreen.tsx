@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 
 import { ReportProblem } from "../components/ReportProblem";
 import { fetchHaccpSchedules, fetchHaccpSectors, updateHaccpScheduleStatus } from "../api";
+import { cleaningWindow, isDue } from "../cleaning";
 import { useI18n } from "../i18n";
 import { appStyles } from "../styles";
 import { HaccpSchedule } from "../types";
@@ -15,28 +16,6 @@ type Props = {
 
 // A cleaning is due when it is planned for today (any time of the day) or earlier and not done yet.
 // The previous rule compared with the start of today, so today's cleanings never showed up.
-const WINDOW_DAYS = 7;
-
-function localDay(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/** Tasks of the last WINDOW_DAYS days up to today: enough for late cleanings and the register. */
-function cleaningWindow(): { from: string; to: string } {
-  const today = new Date();
-  const from = new Date(today);
-  from.setDate(today.getDate() - WINDOW_DAYS);
-  return { from: localDay(from), to: localDay(today) };
-}
-
-function isDue(row: HaccpSchedule): boolean {
-  if (row.status !== "planned" || !row.starts_at) return false;
-  const endOfToday = new Date();
-  endOfToday.setHours(23, 59, 59, 999);
-  const startsAt = new Date(row.starts_at);
-  return !Number.isNaN(startsAt.getTime()) && startsAt <= endOfToday;
-}
 
 type SiteProduct = { product?: string; dilution?: string; contact_time?: string };
 

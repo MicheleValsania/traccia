@@ -17,6 +17,7 @@ import { LabelsScreen } from "./src/screens/LabelsScreen";
 import { ReportsScreen } from "./src/screens/ReportsScreen";
 import { TemperatureScreen } from "./src/screens/TemperatureScreen";
 import { InventoryScreen } from "./src/screens/InventoryScreen";
+import { TodayScreen } from "./src/screens/TodayScreen";
 import { appStyles } from "./src/styles";
 import { MeMembership, TabKey } from "./src/types";
 
@@ -58,6 +59,8 @@ function AppShell() {
   ];
 
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
+  // Label template chosen from the home screen (recent labels); the labels screen opens on it.
+  const [labelPreset, setLabelPreset] = useState("");
   const [navHint, setNavHint] = useState("");
   const [siteCode, setSiteCode] = useState("");
   const [siteLoaded, setSiteLoaded] = useState(false);
@@ -312,11 +315,22 @@ function AppShell() {
         ) : null}
 
         {token && siteCode && activeTab === "camera" ? <CaptureScreen token={token} siteCode={siteCode} loading={loading} setLoading={setLoading} setError={setError} /> : null}
+        {token && siteCode && activeTab === "dashboard" ? (
+          <TodayScreen
+            token={token}
+            siteCode={siteCode}
+            onNavigate={setActiveTab}
+            onOpenLabel={(profileId) => {
+              setLabelPreset(profileId);
+              setActiveTab("labels");
+            }}
+          />
+        ) : null}
         {token && siteCode && activeTab === "dashboard" ? <OilChecks siteCode={siteCode} token={token} /> : null}
         {token && siteCode && activeTab === "dashboard" ? <ReportsScreen siteCode={siteCode} token={token} /> : null}
         {token && siteCode && activeTab === "temperatures" ? <TemperatureScreen token={token} siteCode={siteCode} setError={setError} /> : null}
         {token && siteCode && activeTab === "cleaning" ? <CleaningScreen token={token} siteCode={siteCode} setError={setError} /> : null}
-        {token && siteCode && activeTab === "labels" ? <LabelsScreen token={token} siteCode={siteCode} setError={setError} /> : null}
+        {token && siteCode && activeTab === "labels" ? <LabelsScreen key={labelPreset || "labels"} token={token} siteCode={siteCode} setError={setError} initialProfileId={labelPreset || undefined} /> : null}
         {token && siteCode && activeTab === "inventory" ? <InventoryScreen token={token} siteCode={siteCode} setError={setError} scrollToTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} /> : null}
 
         {token && activeTab === "settings" ? (
