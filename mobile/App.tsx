@@ -74,6 +74,7 @@ function AppShell() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     return () => {
@@ -270,6 +271,7 @@ function AppShell() {
         </View>
       ) : null}
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}
         // A tap on a suggestion must select it even with the keyboard open (not only close the keyboard).
         keyboardShouldPersistTaps="handled"
@@ -315,7 +317,7 @@ function AppShell() {
         {token && siteCode && activeTab === "temperatures" ? <TemperatureScreen token={token} siteCode={siteCode} setError={setError} /> : null}
         {token && siteCode && activeTab === "cleaning" ? <CleaningScreen token={token} siteCode={siteCode} setError={setError} /> : null}
         {token && siteCode && activeTab === "labels" ? <LabelsScreen token={token} siteCode={siteCode} setError={setError} /> : null}
-        {token && siteCode && activeTab === "inventory" ? <InventoryScreen token={token} siteCode={siteCode} setError={setError} /> : null}
+        {token && siteCode && activeTab === "inventory" ? <InventoryScreen token={token} siteCode={siteCode} setError={setError} scrollToTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} /> : null}
 
         {token && activeTab === "settings" ? (
           <View style={appStyles.card}>

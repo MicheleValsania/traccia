@@ -15,6 +15,8 @@ import {
 import { ChoiceSelect } from "../components/ChoiceSelect";
 import { displayProductName, formatQuantity } from "../format";
 import { useI18n } from "../i18n";
+import { dropQueuedCount, flushInventoryQueue, queueCount, queueKey, queuedCounts, QueuedCount } from "../inventoryQueue";
+import { isNetworkError } from "../labelQueue";
 import { appStyles } from "../styles";
 import {
   InventorySector,
@@ -29,15 +31,20 @@ type Props = {
   token: string;
   siteCode: string;
   setError: (value: string) => void;
+  scrollToTop?: () => void;
 };
 
 /**
  * Blind count: the phone only records what is physically there, point by point.
  * No theoretical stock, no differences, no closing: the chef reviews and closes in CookOps.
+ * Guided: each point shows its progress, «Point suivant» goes through them in order, and «Terminer»
+ * lists what is left. Counts typed without network wait on the phone (inventoryQueue) and are sent
+ * when the network is back.
  */
 
 const UNPLACED = "__unplaced__";
-type SaveState = "saving" | "saved" | "error";
+type SaveState = "saving" | "saved" | "pending" | "error";
+const RETRY_MS = 30_000;
 
 const productKey = (product: { supplier_product: string; qty_unit: string }) => `${product.supplier_product}|${product.qty_unit.toLowerCase()}`;
 const lineKey = (point: string | null, product: { supplier_product: string; qty_unit: string }) => `${point ?? UNPLACED}|${productKey(product)}`;
@@ -59,24 +66,92 @@ export function InventoryScreen(props: Props) {
   const [search, setSearch] = React.useState("");
   const [results, setResults] = React.useState<InventorySuggestedProduct[]>([]);
   const [creating, setCreating] = React.useState(false);
+  const [pendingCount, setPendingCount] = React.useState(0);
+  const [finishing, setFinishing] = React.useState(false);
   const inputs = React.useRef<Record<string, TextInput | null>>({});
+
+  /** Sends the waiting counts; reports the refused ones. Returns what is still waiting. */
+  const sendQueue = React.useCallback(
+    async (sessionId: string): Promise<QueuedCount[]> => {
+      const result = await flushInventoryQueue(props.token, props.siteCode, sessionId);
+      if (result.saved.length) {
+        setLines((prev) => {
+          const next = { ...prev };
+          for (const { row, line } of result.saved) {
+            const key = lineKey(row.stockPoint, { supplier_product: row.supplierProduct, qty_unit: row.qtyUnit });
+            if (line) next[key] = line;
+            else if (row.qtyValue === null) delete next[key];
+          }
+          return next;
+        });
+        setSaveStates((prev) => {
+          const next = { ...prev };
+          for (const { row } of result.saved) {
+            const key = lineKey(row.stockPoint, { supplier_product: row.supplierProduct, qty_unit: row.qtyUnit });
+            if (next[key] === "pending") {
+              if (row.qtyValue === null) delete next[key];
+              else next[key] = "saved";
+            }
+          }
+          return next;
+        });
+      }
+      if (result.refused.length) {
+        props.setError(
+          t("inv.queue_refused", {
+            products: result.refused.map(({ row }) => displayProductName(row.productName)).join(", "),
+            message: result.refused[0]?.message ?? "",
+          }),
+        );
+      }
+      const waiting = await queuedCounts(props.siteCode, sessionId);
+      setPendingCount(waiting.length);
+      return waiting;
+    },
+    [props.token, props.siteCode],
+  );
 
   const loadSession = React.useCallback(
     async (target: InventorySession) => {
+      // Waiting counts first, so the lines read below include them.
+      await sendQueue(target.id).catch(() => undefined);
       const [detail, nextSuggestions] = await Promise.all([
         fetchInventorySessionDetail(props.token, props.siteCode, target.id),
         fetchInventorySessionSuggestions(props.token, props.siteCode, target.id),
       ]);
       const next: Record<string, InventorySessionLine> = {};
       for (const line of detail.lines ?? []) next[lineKey(line.stock_point ?? null, line)] = line;
+      // Still waiting (no network): shown as typed, marked «en attente».
+      const waiting = await queuedCounts(props.siteCode, target.id);
+      const states: Record<string, SaveState> = {};
+      for (const row of waiting) {
+        const key = lineKey(row.stockPoint, { supplier_product: row.supplierProduct, qty_unit: row.qtyUnit });
+        if (row.qtyValue === null) {
+          delete next[key];
+          continue;
+        }
+        next[key] = {
+          ...(next[key] ?? {}),
+          stock_point: row.stockPoint,
+          supplier_product: row.supplierProduct,
+          supplier_product_name: row.productName,
+          supplier_code: row.supplierCode,
+          supplier_name: row.supplierName,
+          qty_value: row.qtyValue,
+          qty_unit: row.qtyUnit,
+        };
+        states[key] = "pending";
+      }
+      setPendingCount(waiting.length);
       setSession(detail);
       setLines(next);
       setSuggestions(nextSuggestions);
       setDrafts({});
-      setSaveStates({});
+      setSaveStates(states);
       setAdded({});
+      setFinishing(false);
     },
-    [props.token, props.siteCode],
+    [props.token, props.siteCode, sendQueue],
   );
 
   const load = React.useCallback(async () => {
@@ -109,6 +184,13 @@ export function InventoryScreen(props: Props) {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  // Waiting counts are retried every 30 s while the screen is open.
+  React.useEffect(() => {
+    if (!session || pendingCount === 0) return;
+    const timer = setInterval(() => void sendQueue(session.id).catch(() => undefined), RETRY_MS);
+    return () => clearInterval(timer);
+  }, [session, pendingCount, sendQueue]);
 
   React.useEffect(() => {
     const query = search.trim();
@@ -170,7 +252,37 @@ export function InventoryScreen(props: Props) {
 
   const rows = pointId ? rowsFor(currentPoint) : [];
   const unplacedCount = rowsFor(null).length;
+
+  const progressOf = (target: string | null) => {
+    const targetRows = rowsFor(target);
+    const done = targetRows.filter((product) => lines[lineKey(target, product)]).length;
+    return { done, total: targetRows.length, missing: targetRows.filter((product) => !lines[lineKey(target, product)]) };
+  };
   const countedHere = rows.filter((product) => lines[lineKey(currentPoint, product)]).length;
+
+  // Every point in order (zone by zone), then «À placer» when it has products: the path of the count.
+  const route: { zone: string; point: string; name: string }[] = [
+    ...sectors.flatMap((sector) =>
+      points.filter((point) => point.sector === sector.id).map((point) => ({ zone: sector.id, point: point.id, name: `${sector.name} · ${point.name}` })),
+    ),
+    ...(unplacedCount > 0 ? [{ zone: zoneId, point: UNPLACED, name: t("inv.unplaced", { count: unplacedCount }) }] : []),
+  ];
+  const routeIndex = route.findIndex((step) => step.point === pointId);
+  const nextStep = routeIndex >= 0 ? route[routeIndex + 1] : route[0];
+
+  function goTo(step: { zone: string; point: string }) {
+    setFinishing(false);
+    if (step.point !== UNPLACED) setZoneId(step.zone);
+    setPointId(step.point);
+    setSearch("");
+    props.scrollToTop?.();
+  }
+
+  function pointLabel(target: string, name: string) {
+    const progress = progressOf(target);
+    if (!progress.total) return name;
+    return `${name} ${progress.done}/${progress.total}${progress.done === progress.total ? " ✓" : ""}`;
+  }
 
   async function startInventory() {
     setCreating(true);
@@ -213,19 +325,62 @@ export function InventoryScreen(props: Props) {
     });
   }
 
+  /** No network: the value waits on the phone and is shown as typed («en attente»). */
+  async function keepForLater(product: InventorySuggestedProduct, qtyValue: string | null, lineId: string | null) {
+    if (!session) return;
+    const key = lineKey(currentPoint, product);
+    await queueCount({
+      sessionId: session.id,
+      siteCode: props.siteCode,
+      stockPoint: currentPoint,
+      supplierProduct: product.supplier_product,
+      qtyUnit: product.qty_unit,
+      qtyValue,
+      lineId,
+      productName: product.product_name,
+      supplierCode: product.supplier_code ?? null,
+      supplierName: product.supplier_name ?? "",
+    });
+    setLines((prev) => {
+      const next = { ...prev };
+      if (qtyValue === null) delete next[key];
+      else
+        next[key] = {
+          ...(prev[key] ?? {}),
+          stock_point: currentPoint,
+          supplier_product: product.supplier_product,
+          supplier_product_name: product.product_name,
+          supplier_code: product.supplier_code ?? null,
+          supplier_name: product.supplier_name ?? "",
+          qty_value: qtyValue,
+          qty_unit: product.qty_unit,
+        };
+      return next;
+    });
+    setState(key, qtyValue === null ? null : "pending");
+    setPendingCount((await queuedCounts(props.siteCode, session.id)).length);
+  }
+
   async function saveRow(product: InventorySuggestedProduct) {
     if (!session) return;
     const key = lineKey(currentPoint, product);
+    const waitingKey = queueKey(session.id, currentPoint, product.supplier_product, product.qty_unit);
     const raw = drafts[key];
     if (raw === undefined) return;
     const existing = lines[key];
     const trimmed = raw.trim();
     if (trimmed === "") {
       clearDraft(key);
-      if (!existing?.id) return;
+      if (!existing) return;
+      if (!existing.id) {
+        // Typed without network and never sent: removing it is enough.
+        await keepForLater(product, null, null);
+        return;
+      }
       setState(key, "saving");
       try {
         await deleteInventorySessionLine({ token: props.token, siteCode: props.siteCode, sessionId: session.id, lineId: existing.id });
+        await dropQueuedCount(waitingKey);
         setLines((prev) => {
           const next = { ...prev };
           delete next[key];
@@ -233,6 +388,10 @@ export function InventoryScreen(props: Props) {
         });
         setState(key, null);
       } catch (e) {
+        if (isNetworkError(e)) {
+          await keepForLater(product, null, existing.id);
+          return;
+        }
         setState(key, "error");
         props.setError(e instanceof Error ? e.message : t("inventory.lines_save_error"));
       }
@@ -244,7 +403,7 @@ export function InventoryScreen(props: Props) {
       props.setError(t("inv.invalid_qty", { product: product.product_name }));
       return;
     }
-    if (existing && Number(existing.qty_value) === qty) {
+    if (existing && Number(existing.qty_value) === qty && saveStates[key] !== "error") {
       clearDraft(key);
       return;
     }
@@ -256,11 +415,21 @@ export function InventoryScreen(props: Props) {
         sessionId: session.id,
         lines: [{ stock_point: currentPoint, supplier_product: product.supplier_product, qty_value: qty.toFixed(3), qty_unit: product.qty_unit }],
       });
+      // An older value waiting for the network must not be sent after this one.
+      await dropQueuedCount(waitingKey);
+      setPendingCount((await queuedCounts(props.siteCode, session.id)).length);
       const saved = result.lines[0];
       if (saved) setLines((prev) => ({ ...prev, [key]: saved }));
       clearDraft(key);
       setState(key, "saved");
+      // The network is back: send what was waiting.
+      if (pendingCount > 0) void sendQueue(session.id).catch(() => undefined);
     } catch (e) {
+      if (isNetworkError(e)) {
+        clearDraft(key);
+        await keepForLater(product, qty.toFixed(3), existing?.id ?? null);
+        return;
+      }
       setState(key, "error");
       props.setError(e instanceof Error ? e.message : t("inventory.lines_save_error"));
     }
@@ -330,12 +499,59 @@ export function InventoryScreen(props: Props) {
         </View>
       ) : null}
       {session.sector ? <Text style={appStyles.warn}>{t("inv.partial_session")}</Text> : null}
-        <Pressable
-          style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-          onPress={() => void load()}
-        >
-          <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
+      {pendingCount > 0 ? (
+        <Pressable onPress={() => void sendQueue(session.id).catch(() => undefined)}>
+          <Text style={appStyles.warn}>{t("inv.pending", { count: pendingCount })}</Text>
         </Pressable>
+      ) : null}
+      <Pressable
+        style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+        onPress={() => void load()}
+      >
+        <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
+      </Pressable>
+
+      {finishing ? (
+        <>
+          <Text style={appStyles.sectionTitle}>{t("inv.summary_title")}</Text>
+          {route.map((step) => {
+            const progress = progressOf(step.point === UNPLACED ? null : step.point);
+            const complete = progress.total > 0 && progress.done === progress.total;
+            return (
+              <Pressable
+                key={step.point}
+                style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]}
+                onPress={() => goTo(step)}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={appStyles.listTitle}>{step.name}</Text>
+                  {progress.missing.length ? (
+                    <Text style={appStyles.listMeta} numberOfLines={2}>
+                      {t("inv.summary_missing", {
+                        count: progress.missing.length,
+                        products: progress.missing.slice(0, 3).map((product) => displayProductName(product.product_name)).join(", "),
+                      })}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[complete ? appStyles.success : progress.total ? appStyles.warn : appStyles.muted, { fontWeight: "700" }]}>
+                  {progress.total ? `${progress.done}/${progress.total}${complete ? " ✓" : ""}` : "–"}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <Text style={appStyles.muted}>{t("inv.summary_zero")}</Text>
+          {pendingCount > 0 ? <Text style={appStyles.warn}>{t("inv.summary_pending", { count: pendingCount })}</Text> : null}
+          <Text style={appStyles.infoText}>{t("inv.summary_close")}</Text>
+          <Pressable
+            style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+            onPress={() => setFinishing(false)}
+          >
+            <Text style={appStyles.buttonSecondaryText}>{t("inv.summary_back")}</Text>
+          </Pressable>
+        </>
+      ) : (
+        <>
 
       <Text style={appStyles.label}>{t("inv.zone")}</Text>
       {/* One line whatever the number of zones (buttons pushed the count far down the screen). */}
@@ -352,7 +568,7 @@ export function InventoryScreen(props: Props) {
       <View style={appStyles.tabsRow}>
         {zonePoints.map((point) => (
           <Pressable key={point.id} style={chip(pointId === point.id)} onPress={() => setPointId(point.id)}>
-            <Text style={[appStyles.tabText, pointId === point.id ? appStyles.tabTextActive : undefined]}>{point.name}</Text>
+            <Text style={[appStyles.tabText, pointId === point.id ? appStyles.tabTextActive : undefined]}>{pointLabel(point.id, point.name)}</Text>
           </Pressable>
         ))}
         {unplacedCount > 0 ? (
@@ -409,7 +625,7 @@ export function InventoryScreen(props: Props) {
                   style={[appStyles.input, { width: 86, textAlign: "right", fontSize: 18 }]}
                   value={value}
                   onChangeText={(text) => setDrafts((prev) => ({ ...prev, [key]: text }))}
-                  onEndEditing={() => void saveRow(product)}
+                  onBlur={() => void saveRow(product)}
                   keyboardType="decimal-pad"
                   returnKeyType="done"
                   placeholder="–"
@@ -417,18 +633,38 @@ export function InventoryScreen(props: Props) {
                   selectTextOnFocus
                 />
                 <Text style={[appStyles.listMeta, { width: 26 }]}>{product.qty_unit}</Text>
-                <Text style={[state === "error" ? appStyles.critical : appStyles.success, { width: 16, fontSize: 16, fontWeight: "700" }]}>
-                  {state === "saving" ? "…" : state === "error" ? "!" : state === "saved" ? "✓" : ""}
+                <Text style={[state === "error" ? appStyles.critical : state === "pending" ? appStyles.warn : appStyles.success, { width: 18, fontSize: 16, fontWeight: "700" }]}>
+                  {state === "saving" ? "…" : state === "error" ? "!" : state === "pending" ? "⏳" : state === "saved" ? "✓" : ""}
                 </Text>
               </View>
             );
           })}
 
+          {nextStep ? (
+            <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]} onPress={() => goTo(nextStep)}>
+              <Text style={appStyles.buttonText}>{t("inv.next_point", { point: nextStep.name })}</Text>
+            </Pressable>
+          ) : null}
         </>
       ) : (
         <Text style={appStyles.muted}>{t("inv.choose_point")}</Text>
       )}
 
+      <Pressable
+        style={({ pressed }) =>
+          nextStep && pointId
+            ? [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]
+            : [appStyles.button, pressed ? appStyles.buttonPressed : undefined]
+        }
+        onPress={() => {
+          setFinishing(true);
+          props.scrollToTop?.();
+        }}
+      >
+        <Text style={nextStep && pointId ? appStyles.buttonSecondaryText : appStyles.buttonText}>{t("inv.finish")}</Text>
+      </Pressable>
+        </>
+      )}
     </View>
   );
 }
