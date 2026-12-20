@@ -53,7 +53,6 @@ export function AuthCard(props: Props) {
       <Pressable style={({ pressed }) => [appStyles.authButton, pressed ? appStyles.authButtonPressed : undefined]} onPress={props.onLogin}>
         <Text style={appStyles.authButtonText}>{props.token ? t("auth.refresh_token") : t("auth.login_token")}</Text>
       </Pressable>
-      {props.token ? <Text style={appStyles.authTokenPreview}>{t("auth.active_token", { value: props.token.slice(0, 12) })}</Text> : null}
     </View>
   );
 }
