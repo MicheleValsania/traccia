@@ -98,9 +98,9 @@ async function flush(token: string, siteCode: string): Promise<ReceptionFlush> {
     if (item.siteCode !== siteCode) continue;
     try {
       if (item.kind === "note") {
-        await sendReceptionDeliveryNote({ token, siteCode, deliveryId: item.deliveryId, clientRef: item.key, pageUris: item.uris });
+        await sendReceptionDeliveryNote({ token, siteCode, deliveryId: item.deliveryId, clientRef: item.key, pageUris: item.uris, capturedAt: item.takenAt });
       } else {
-        await sendReceptionLabel({ token, siteCode, deliveryId: item.deliveryId, clientRef: item.key, photoUri: item.uris[0] ?? "" });
+        await sendReceptionLabel({ token, siteCode, deliveryId: item.deliveryId, clientRef: item.key, photoUri: item.uris[0] ?? "", capturedAt: item.takenAt });
       }
       sent += 1;
       done.add(item.key);
