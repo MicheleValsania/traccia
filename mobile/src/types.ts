@@ -193,6 +193,8 @@ export type LabelProfile = {
   allergen_text: string;
   /** Sensitive product: each print creates a production lot (CookOps). */
   creates_production_lot?: boolean;
+  /** Product of the model (CookOps): origin lots of this product are offered, first expired first out. */
+  fiche_product?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;

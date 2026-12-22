@@ -21,6 +21,17 @@ type Props = {
 /** Kinds where the origin lot matters (raw material packed, frozen, thawed): the lot search opens by itself. */
 const ORIGIN_KINDS = new Set(["VACUUM", "FREEZE", "THAW", "RAW_MATERIAL", "TRANSFORMATION"]);
 
+/** The server answers a refused label with {"detail", "code"}: the code, or "". */
+function errorCode(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  try {
+    const body = JSON.parse(error.message) as { code?: unknown };
+    return typeof body.code === "string" ? body.code : "";
+  } catch {
+    return "";
+  }
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 function dayText(date: Date) {
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
@@ -63,6 +74,9 @@ export function LabelsScreen(props: Props) {
   const [lotResults, setLotResults] = useState<ActiveLotSearchItem[]>([]);
   const [origins, setOrigins] = useState<ActiveLotSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
+  // Lot proposed by the phone (first expired first out): shown as such, the cook confirms or changes it.
+  const [proposedId, setProposedId] = useState("");
+  const [lotsRound, setLotsRound] = useState(0);
   const [saving, setSaving] = useState(false);
   const [lastJob, setLastJob] = useState<LabelPrintJob | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
@@ -119,10 +133,38 @@ export function LabelsScreen(props: Props) {
     void load();
   }, [props.token, props.siteCode, load]);
 
+  // When the model asks for origin lots, the usable ones come at once, first expired first out (the server
+  // hides expired lots). With a product on the model, its first lot is proposed; without, the cook picks.
+  const showOriginsFor = showOrigins && profile ? profile.id : "";
+  const ficheProduct = showOrigins ? profile?.fiche_product || "" : "";
+  useEffect(() => {
+    if (!showOriginsFor || !props.token) return;
+    let stale = false;
+    setSearching(true);
+    fetchActiveLotsSearch({ token: props.token, siteCode: props.siteCode, ficheProduct: ficheProduct || undefined, limit: 15 })
+      .then((rows) => {
+        if (stale) return;
+        setLotResults(rows);
+        const first = ficheProduct ? rows[0] : undefined;
+        if (first) {
+          setOrigins((current) => (current.length ? current : [first]));
+          setProposedId(first.id);
+        }
+      })
+      .catch(() => undefined) // offline: the cook can still search or print without origin
+      .finally(() => {
+        if (!stale) setSearching(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [showOriginsFor, ficheProduct, props.token, props.siteCode, lotsRound]);
+
   function chooseProfile(id: string) {
     setProfileId(id);
     setLabelName("");
     setOrigins([]);
+    setProposedId("");
     setLotResults([]);
     setLastJob(null);
   }
@@ -168,6 +210,8 @@ export function LabelsScreen(props: Props) {
       setNotice(t("labels.recorded", { count: job.copies }));
       setLabelName("");
       setOrigins([]);
+      setProposedId("");
+      setLotsRound((n) => n + 1); // the next label gets a fresh proposal
       setCopies(1);
       setProducedAt(new Date());
     } catch (e) {
@@ -176,6 +220,8 @@ export function LabelsScreen(props: Props) {
         await queueLabelPrint({ siteCode: props.siteCode, profileName: profile.name, ...request });
         await refreshQueue();
         setNotice(t("labels.queued"));
+      } else if (errorCode(e) === "origin_lot_expired") {
+        props.setError(t("labels.origin_expired"));
       } else {
         props.setError(e instanceof Error ? e.message : t("labels.print_error"));
       }
@@ -270,7 +316,10 @@ export function LabelsScreen(props: Props) {
                 <Pressable key={lot.id} style={appStyles.listItem} onPress={() => setOrigins((prev) => prev.filter((item) => item.id !== lot.id))}>
                   <View style={{ flex: 1 }}>
                     <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
-                    <Text style={appStyles.listMeta}>{[lot.internal_lot_code, lot.supplier_lot_code, lot.supplier_name].filter(Boolean).join(" · ")}</Text>
+                    <Text style={appStyles.listMeta}>
+                      {[lot.internal_lot_code, lot.supplier_lot_code, lot.supplier_name, lot.dlc_date ? `DLC ${isoDayText(lot.dlc_date)}` : ""].filter(Boolean).join(" · ")}
+                    </Text>
+                    {lot.id === proposedId ? <Text style={appStyles.listMeta}>{t("labels.origin_proposed")}</Text> : null}
                   </View>
                   <Text style={appStyles.critical}>✕</Text>
                 </Pressable>

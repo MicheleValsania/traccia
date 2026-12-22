@@ -422,10 +422,13 @@ export async function fetchActiveLotsSearch(params: {
   fromDate?: string;
   toDate?: string;
   category?: string;
+  /** Only lots of this product (the label model's). */
+  ficheProduct?: string;
   limit?: number;
 }): Promise<ActiveLotSearchItem[]> {
   const query = new URLSearchParams({ site_code: params.siteCode });
   if (params.q) query.set("q", params.q);
+  if (params.ficheProduct) query.set("fiche_product", params.ficheProduct);
   if (params.fromDate) query.set("from_date", params.fromDate);
   if (params.toDate) query.set("to_date", params.toDate);
   if (params.category) query.set("category", params.category);
