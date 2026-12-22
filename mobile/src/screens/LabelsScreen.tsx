@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
-import { fetchActiveLotsSearch, fetchLabelProfiles, requestLabelPrint } from "../api";
+import { closeLot, fetchActiveLotsSearch, fetchLabelProfiles, requestLabelPrint } from "../api";
 import { rememberLabel } from "../recentLabels";
 import { ChoiceSelect } from "../components/ChoiceSelect";
+import { FreezeCycles } from "../components/FreezeCycles";
 import { useI18n } from "../i18n";
 import { KitchenCancelled } from "../kitchen";
 import { flushLabelQueue, isNetworkError, queueLabelPrint, queuedLabelPrints } from "../labelQueue";
@@ -20,6 +21,18 @@ type Props = {
 
 /** Kinds where the origin lot matters (raw material packed, frozen, thawed): the lot search opens by itself. */
 const ORIGIN_KINDS = new Set(["VACUUM", "FREEZE", "THAW", "RAW_MATERIAL", "TRANSFORMATION"]);
+const THAW_MODES = ["fridge", "cooking", "other"];
+/** A label entered more than an hour after it was made is a late entry: the cook can say why. */
+const LATE_AFTER_MS = 3600_000;
+
+/** Server codes of a refused label that have their own message. */
+const REFUSAL_MESSAGES: Record<string, string> = {
+  origin_lot_expired: "labels.origin_expired",
+  origin_lot_blocked: "labels.origin_blocked",
+  origin_lot_required: "labels.origin_required",
+};
+
+type PrintWarning = { code: string; lot?: string; lots?: string[]; older_lots?: string[] };
 
 /** The server answers a refused label with {"detail", "code"}: the code, or "". */
 function errorCode(error: unknown): string {
@@ -81,6 +94,14 @@ export function LabelsScreen(props: Props) {
   const [lastJob, setLastJob] = useState<LabelPrintJob | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const [notice, setNotice] = useState("");
+  // Origin lots whose last pieces this label takes (finished for this point, not everywhere).
+  const [lastPieces, setLastPieces] = useState<string[]>([]);
+  // Two taps to say a lot is finished everywhere: the first arms, the second sends.
+  const [closingId, setClosingId] = useState("");
+  const [thawMode, setThawMode] = useState("");
+  const [lateReason, setLateReason] = useState("");
+  const [warnings, setWarnings] = useState<PrintWarning[]>([]);
+  const [printedRound, setPrintedRound] = useState(0);
 
   const activeProfiles = useMemo(() => profiles.filter((item) => item.is_active !== false), [profiles]);
   const profile = useMemo(() => activeProfiles.find((item) => item.id === profileId) ?? null, [activeProfiles, profileId]);
@@ -167,6 +188,62 @@ export function LabelsScreen(props: Props) {
     setProposedId("");
     setLotResults([]);
     setLastJob(null);
+    setLastPieces([]);
+    setThawMode("");
+    setWarnings([]);
+  }
+
+  function toggleLastPieces(lotId: string) {
+    setLastPieces((current) => (current.includes(lotId) ? current.filter((id) => id !== lotId) : [...current, lotId]));
+  }
+
+  function removeOrigin(lotId: string) {
+    setOrigins((prev) => prev.filter((item) => item.id !== lotId));
+    setLastPieces((current) => current.filter((id) => id !== lotId));
+  }
+
+  async function finishEverywhere(lot: ActiveLotSearchItem) {
+    if (closingId !== lot.id) {
+      setClosingId(lot.id);
+      return;
+    }
+    setClosingId("");
+    props.setError("");
+    try {
+      await closeLot(props.token, props.siteCode, lot.id, "consumed");
+      removeOrigin(lot.id);
+      setLotResults((rows) => rows.filter((row) => row.id !== lot.id));
+      setNotice(t("labels.lot_finished", { lot: lot.internal_lot_code }));
+    } catch (e) {
+      if (e instanceof KitchenCancelled) return;
+      props.setError(e instanceof Error ? e.message : t("labels.close_error"));
+    }
+  }
+
+  function lotMeta(lot: ActiveLotSearchItem) {
+    const kind = lot.date_kind ?? "DLC";
+    return [
+      lot.internal_lot_code,
+      lot.supplier_lot_code,
+      lot.supplier_name,
+      lot.dlc_date ? `${kind} ${isoDayText(lot.dlc_date)}` : t("labels.no_date"),
+      lot.site_code && lot.site_code !== props.siteCode ? lot.site_name || lot.site_code : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  function lotWarnings(lot: ActiveLotSearchItem) {
+    const lines = [];
+    if (lot.best_before_passed) lines.push(t("labels.ddm_passed"));
+    if (lot.to_check?.includes("dlc_date")) lines.push(t("labels.date_to_check"));
+    return lines;
+  }
+
+  function warningText(warning: PrintWarning) {
+    if (warning.code === "older_lot_open") return t("labels.warning.older_lot_open", { lot: warning.lot ?? "", older: (warning.older_lots ?? []).join(", ") });
+    if (warning.code === "best_before_passed") return t("labels.warning.best_before_passed", { lots: (warning.lots ?? []).join(", ") });
+    return warning.code;
   }
 
   function shiftTime(minutes: number) {
@@ -202,14 +279,21 @@ export function LabelsScreen(props: Props) {
       producedAt: producedAt.toISOString(),
       labelName: labelName.trim(),
       originLotIds: origins.map((lot) => lot.id),
+      lastPiecesLotIds: lastPieces.filter((id) => origins.some((lot) => lot.id === id)),
+      thawMode: profile.template_type === "THAW" ? thawMode : "",
+      lateEntryReason: isLate ? lateReason.trim() : "",
     };
     try {
       void rememberLabel(props.siteCode, { id: profile.id, name: profile.name });
       const job = await requestLabelPrint({ token: props.token, siteCode: props.siteCode, ...request });
       setLastJob(job);
       setNotice(t("labels.recorded", { count: job.copies }));
+      setWarnings(Array.isArray(job.payload?.warnings) ? (job.payload.warnings as PrintWarning[]) : []);
       setLabelName("");
       setOrigins([]);
+      setLastPieces([]);
+      setLateReason("");
+      setPrintedRound((n) => n + 1);
       setProposedId("");
       setLotsRound((n) => n + 1); // the next label gets a fresh proposal
       setCopies(1);
@@ -220,8 +304,8 @@ export function LabelsScreen(props: Props) {
         await queueLabelPrint({ siteCode: props.siteCode, profileName: profile.name, ...request });
         await refreshQueue();
         setNotice(t("labels.queued"));
-      } else if (errorCode(e) === "origin_lot_expired") {
-        props.setError(t("labels.origin_expired"));
+      } else if (REFUSAL_MESSAGES[errorCode(e)]) {
+        props.setError(t(REFUSAL_MESSAGES[errorCode(e)] ?? ""));
       } else {
         props.setError(e instanceof Error ? e.message : t("labels.print_error"));
       }
@@ -230,6 +314,7 @@ export function LabelsScreen(props: Props) {
     }
   }
 
+  const isLate = Date.now() - producedAt.getTime() > LATE_AFTER_MS;
   const useBy = profile ? previewUseBy(producedAt, profile) : null;
   const madeKey = profile && ["FREEZE", "THAW", "OPENING", "VACUUM"].includes(profile.template_type) ? `labels.made.${profile.template_type}` : "labels.made.default";
 
@@ -238,6 +323,12 @@ export function LabelsScreen(props: Props) {
       <Text style={appStyles.sectionTitle}>{t("labels.title")}</Text>
       {/* Result first: below, it would be under the tab bar. */}
       {notice ? <Text style={appStyles.success}>{notice}</Text> : null}
+      {warnings.map((warning, index) => (
+        <Text key={`${warning.code}-${index}`} style={appStyles.critical}>
+          {warningText(warning)}
+        </Text>
+      ))}
+      <FreezeCycles token={props.token} siteCode={props.siteCode} setError={props.setError} refreshKey={printedRound} />
       {lastJob ? (
         <View style={appStyles.draftRow}>
           <Text style={appStyles.listTitle}>{lastJob.label_name || lastJob.profile_name}</Text>
@@ -297,6 +388,29 @@ export function LabelsScreen(props: Props) {
               <Text style={appStyles.tabText}>{t("labels.now")}</Text>
             </Pressable>
           </View>
+          {isLate ? (
+            <TextInput
+              style={appStyles.input}
+              value={lateReason}
+              onChangeText={setLateReason}
+              placeholder={t("labels.late_reason")}
+              placeholderTextColor="#8aa29e"
+            />
+          ) : null}
+
+          {profile.template_type === "THAW" ? (
+            <>
+              <Text style={appStyles.label}>{t("labels.thaw_mode")}</Text>
+              <ChoiceSelect
+                value={thawMode}
+                options={THAW_MODES.map((mode) => ({ value: mode, label: t(`labels.thaw.${mode}`) }))}
+                onChange={setThawMode}
+                title={t("labels.thaw_mode")}
+                placeholder={t("labels.thaw_choose")}
+                cancelLabel={t("inv.cancel")}
+              />
+            </>
+          ) : null}
 
           <Text style={appStyles.label}>{t("labels.copies")}</Text>
           <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
@@ -313,16 +427,39 @@ export function LabelsScreen(props: Props) {
             <>
               <Text style={appStyles.label}>{t("labels.origin_lots")}</Text>
               {origins.map((lot) => (
-                <Pressable key={lot.id} style={appStyles.listItem} onPress={() => setOrigins((prev) => prev.filter((item) => item.id !== lot.id))}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
-                    <Text style={appStyles.listMeta}>
-                      {[lot.internal_lot_code, lot.supplier_lot_code, lot.supplier_name, lot.dlc_date ? `DLC ${isoDayText(lot.dlc_date)}` : ""].filter(Boolean).join(" · ")}
-                    </Text>
-                    {lot.id === proposedId ? <Text style={appStyles.listMeta}>{t("labels.origin_proposed")}</Text> : null}
+                <View key={lot.id} style={{ gap: 4 }}>
+                  <Pressable style={appStyles.listItem} onPress={() => removeOrigin(lot.id)}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
+                      <Text style={appStyles.listMeta}>{lotMeta(lot)}</Text>
+                      {lotWarnings(lot).map((line) => (
+                        <Text key={line} style={appStyles.critical}>
+                          {line}
+                        </Text>
+                      ))}
+                      {lot.id === proposedId ? <Text style={appStyles.listMeta}>{t("labels.origin_proposed")}</Text> : null}
+                    </View>
+                    <Text style={appStyles.critical}>✕</Text>
+                  </Pressable>
+                  <View style={appStyles.tabsRow}>
+                    <Pressable
+                      style={({ pressed }) => [appStyles.tabButton, lastPieces.includes(lot.id) ? appStyles.tabButtonActive : undefined, pressed ? appStyles.tabButtonPressed : undefined]}
+                      onPress={() => toggleLastPieces(lot.id)}
+                    >
+                      <Text style={[appStyles.tabText, lastPieces.includes(lot.id) ? appStyles.tabTextActive : undefined]}>
+                        {lastPieces.includes(lot.id) ? `✓ ${t("labels.last_pieces")}` : t("labels.last_pieces")}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]}
+                      onPress={() => void finishEverywhere(lot)}
+                    >
+                      <Text style={closingId === lot.id ? appStyles.critical : appStyles.tabText}>
+                        {closingId === lot.id ? t("labels.finish_confirm") : t("labels.finish_everywhere")}
+                      </Text>
+                    </Pressable>
                   </View>
-                  <Text style={appStyles.critical}>✕</Text>
-                </Pressable>
+                </View>
               ))}
               <View style={{ gap: 8 }}>
                 <TextInput
@@ -348,9 +485,12 @@ export function LabelsScreen(props: Props) {
                   >
                     <View style={{ flex: 1 }}>
                       <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
-                      <Text style={appStyles.listMeta}>
-                        {[lot.internal_lot_code, lot.supplier_lot_code, lot.dlc_date ? `DLC ${isoDayText(lot.dlc_date)}` : ""].filter(Boolean).join(" · ")}
-                      </Text>
+                      <Text style={appStyles.listMeta}>{lotMeta(lot)}</Text>
+                      {lotWarnings(lot).map((line) => (
+                        <Text key={line} style={appStyles.critical}>
+                          {line}
+                        </Text>
+                      ))}
                     </View>
                     <Text style={appStyles.linkText}>+</Text>
                   </Pressable>

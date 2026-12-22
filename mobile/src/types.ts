@@ -16,6 +16,25 @@ export type ActiveLotSearchItem = {
   quantity_unit: string;
   status: string;
   category_snapshot: string;
+  /** Multisite: the site holding the lot (the reception site for a point of sale). */
+  site_code?: string;
+  site_name?: string;
+  /** DLC (use-by) or DDM (best before: still offered when past, with a warning). */
+  date_kind?: "DLC" | "DDM";
+  best_before_passed?: boolean;
+  to_check?: string[];
+};
+
+export type FreezeLimits = { core_temp_max_c: number | null; max_cycle_minutes: number | null };
+
+export type FreezeCycle = {
+  id: string;
+  template_type: string;
+  label_name: string;
+  produced_at: string;
+  lot_code: string;
+  origin_lot_codes: string[];
+  freeze: { cycle_start: string; status: "open" | "ok" | "out_of_limits"; core_temp_c?: string; minutes?: number; problems?: string[] } | null;
 };
 
 export type AlertItem = {

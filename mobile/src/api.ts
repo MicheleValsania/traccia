@@ -3,6 +3,8 @@ import {
   AlertItem,
   ColdPoint,
   ColdSector,
+  FreezeCycle,
+  FreezeLimits,
   HaccpSchedule,
   InventoryProduct,
   InventorySector,
@@ -514,6 +516,12 @@ export async function requestLabelPrint(params: {
   producedAt?: string;
   labelName?: string;
   originLotIds?: string[];
+  /** Origin lots whose last pieces this label takes (finished for this point). */
+  lastPiecesLotIds?: string[];
+  /** THAW labels: fridge, cooking, other. */
+  thawMode?: string;
+  /** Entered after the fact (paper record, handwritten label): why. */
+  lateEntryReason?: string;
 }): Promise<LabelPrintJob> {
   const response = await request(
     `${API_BASE}/labels/print`,
@@ -527,6 +535,9 @@ export async function requestLabelPrint(params: {
         produced_at: params.producedAt || undefined,
         label_name: params.labelName || undefined,
         origin_lot_ids: params.originLotIds?.length ? params.originLotIds : undefined,
+        last_pieces_lot_ids: params.lastPiecesLotIds?.length ? params.lastPiecesLotIds : undefined,
+        thaw_mode: params.thawMode || undefined,
+        late_entry_reason: params.lateEntryReason || undefined,
       }),
     }),
   );
@@ -536,6 +547,39 @@ export async function requestLabelPrint(params: {
   }
   const body = (await response.json()) as { print_job: LabelPrintJob };
   return body.print_job;
+}
+
+/** «Finished» everywhere: no piece left (consumed), thrown away or sent back. */
+export async function closeLot(token: string, siteCode: string, lotId: string, outcome: "consumed" | "discarded" | "returned") {
+  const response = await request(
+    `${API_BASE}/lots/${lotId}/close`,
+    withAuth(token, { method: "POST", body: JSON.stringify({ site_code: siteCode, outcome }) }),
+  );
+  if (!response.ok) throw new Error((await response.text()) || translate("labels.close_error"));
+  return response.json();
+}
+
+/** Freezing cycles of the site still open (FREEZE labels of the last 7 days without an end). */
+export async function fetchOpenFreezeCycles(token: string, siteCode: string): Promise<{ results: FreezeCycle[]; limits: FreezeLimits }> {
+  const response = await request(
+    `${API_BASE}/labels/freeze-cycles?site_code=${encodeURIComponent(siteCode)}`,
+    withAuth(token, { method: "GET" }),
+  );
+  if (!response.ok) throw new Error((await response.text()) || translate("freeze.load_error"));
+  return response.json();
+}
+
+/** End of a freezing cycle with the core temperature read by hand. */
+export async function endFreezeCycle(params: { token: string; siteCode: string; jobId: string; coreTempC: string; immediateAction?: string }) {
+  const response = await request(
+    `${API_BASE}/labels/jobs/${params.jobId}/freeze-cycle`,
+    withAuth(params.token, {
+      method: "POST",
+      body: JSON.stringify({ site_code: params.siteCode, core_temp_c: params.coreTempC, immediate_action: params.immediateAction || undefined }),
+    }),
+  );
+  if (!response.ok) throw new Error((await response.text()) || translate("freeze.save_error"));
+  return (await response.json()) as { id: string; freeze: FreezeCycle["freeze"] };
 }
 
 export function reportCsvUrl(siteCode: string): string {
@@ -970,22 +1014,33 @@ export async function sendReceptionDeliveryNote(params: {
   deliveryId: string;
   clientRef: string;
   pageUris: string[];
+  /** When the photo was taken (ISO): a photo sent late from the queue keeps its time. */
+  capturedAt?: string;
 }) {
   const form = new FormData();
   form.append("site_code", params.siteCode);
   form.append("delivery_id", params.deliveryId);
   form.append("client_ref", params.clientRef);
+  if (params.capturedAt) form.append("captured_at", params.capturedAt);
   for (const [index, uri] of params.pageUris.entries()) {
     await appendPhoto(form, "pages", uri, `page-${index + 1}.jpg`);
   }
   return postReception("/reception/delivery-notes", params.token, form);
 }
 
-export async function sendReceptionLabel(params: { token: string; siteCode: string; deliveryId: string; clientRef: string; photoUri: string }) {
+export async function sendReceptionLabel(params: {
+  token: string;
+  siteCode: string;
+  deliveryId: string;
+  clientRef: string;
+  photoUri: string;
+  capturedAt?: string;
+}) {
   const form = new FormData();
   form.append("site_code", params.siteCode);
   form.append("delivery_id", params.deliveryId);
   form.append("client_ref", params.clientRef);
+  if (params.capturedAt) form.append("captured_at", params.capturedAt);
   await appendPhoto(form, "photo", params.photoUri, "label.jpg");
   return postReception("/reception/labels", params.token, form);
 }

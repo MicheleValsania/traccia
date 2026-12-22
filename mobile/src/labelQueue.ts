@@ -20,6 +20,9 @@ export type QueuedLabelPrint = {
   copies: number;
   producedAt: string;
   originLotIds: string[];
+  lastPiecesLotIds?: string[];
+  thawMode?: string;
+  lateEntryReason?: string;
   queuedAt: string;
 };
 
@@ -78,6 +81,9 @@ export async function flushLabelQueue(token: string, siteCode: string): Promise<
           producedAt: row.producedAt,
           labelName: row.labelName,
           originLotIds: row.originLotIds,
+          lastPiecesLotIds: row.lastPiecesLotIds,
+          thawMode: row.thawMode,
+          lateEntryReason: row.lateEntryReason,
         }),
       );
     } catch (error) {
