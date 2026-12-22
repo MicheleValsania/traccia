@@ -11,9 +11,9 @@ import { KitchenPersonGate } from "./src/components/KitchenPersonGate";
 import { OilChecks } from "./src/components/OilChecks";
 import { clearPerson, currentPerson, setKitchenMode, subscribeKitchen } from "./src/kitchen";
 import { LANGUAGE_OPTIONS, I18nProvider, useI18n } from "./src/i18n";
-import { CaptureScreen } from "./src/screens/CaptureScreen";
 import { CleaningScreen } from "./src/screens/CleaningScreen";
 import { LabelsScreen } from "./src/screens/LabelsScreen";
+import { ReceptionScreen } from "./src/screens/ReceptionScreen";
 import { ReportsScreen } from "./src/screens/ReportsScreen";
 import { TemperatureScreen } from "./src/screens/TemperatureScreen";
 import { InventoryScreen } from "./src/screens/InventoryScreen";
@@ -314,7 +314,7 @@ function AppShell() {
           </View>
         ) : null}
 
-        {token && siteCode && activeTab === "camera" ? <CaptureScreen token={token} siteCode={siteCode} loading={loading} setLoading={setLoading} setError={setError} /> : null}
+        {token && siteCode && activeTab === "camera" ? <ReceptionScreen token={token} siteCode={siteCode} setError={setError} /> : null}
         {token && siteCode && activeTab === "dashboard" ? (
           <TodayScreen
             token={token}

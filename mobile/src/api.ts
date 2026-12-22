@@ -1,7 +1,6 @@
 import {
   ActiveLotSearchItem,
   AlertItem,
-  CaptureUploadResponse,
   ColdPoint,
   ColdSector,
   HaccpSchedule,
@@ -14,11 +13,14 @@ import {
   LabelPrintJob,
   LabelProfile,
   MeResponse,
+  ReceptionDelivery,
   TemperatureCaptureResponse,
   TemperaturePreviewResponse,
   TemperatureReading,
   TemperatureRoute,
 } from "./types";
+import { Platform } from "react-native";
+
 import { translate } from "./i18n";
 import { clearPerson, isKitchenMode, requirePerson } from "./kitchen";
 
@@ -389,31 +391,6 @@ export async function reportNonConformity(
   }
   return (await response.json()) as { id: string };
 }
-
-export async function captureLabelPhoto(params: {
-  token: string;
-  siteCode: string;
-  fileName: string;
-  fileMimeType: string;
-  fileBase64: string;
-}): Promise<CaptureUploadResponse> {
-  const payload = {
-    site_code: params.siteCode,
-    file_name: params.fileName,
-    file_mime_type: params.fileMimeType,
-    file_b64: params.fileBase64,
-  };
-  const response = await request(
-    `${API_BASE}/capture/label-photo`,
-    withAuth(params.token, { method: "POST", body: JSON.stringify(payload) }),
-  );
-  if (!response.ok) {
-    const details = await response.text();
-    throw new Error(details || "Errore in capture.");
-  }
-  return (await response.json()) as CaptureUploadResponse;
-}
-
 
 export async function fetchActiveLotsSearch(params: {
   token: string;
@@ -965,4 +942,59 @@ export async function recordOilCheck(
   );
   if (!response.ok) throw new ApiStatusError(translate("oil.save_error"), response.status);
   return (await response.json()) as ControlRecord;
+}
+
+// --- Reception: delivery note pages and label photos, sent as files (multipart) -------------------------
+
+async function appendPhoto(form: FormData, field: string, uri: string, name: string): Promise<void> {
+  if (Platform.OS === "web") {
+    form.append(field, await (await fetch(uri)).blob(), name);
+    return;
+  }
+  // React Native sends a file named by its uri.
+  form.append(field, { uri, name, type: "image/jpeg" } as unknown as Blob);
+}
+
+async function postReception(path: string, token: string, form: FormData): Promise<{ document_id: string; internal_lot_code?: string }> {
+  // No Content-Type: fetch sets the multipart boundary itself.
+  const response = await request(`${API_BASE}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  if (!response.ok) {
+    throw new ApiStatusError((await response.text()) || translate("reception.send_error"), response.status);
+  }
+  return response.json();
+}
+
+export async function sendReceptionDeliveryNote(params: {
+  token: string;
+  siteCode: string;
+  deliveryId: string;
+  clientRef: string;
+  pageUris: string[];
+}) {
+  const form = new FormData();
+  form.append("site_code", params.siteCode);
+  form.append("delivery_id", params.deliveryId);
+  form.append("client_ref", params.clientRef);
+  for (const [index, uri] of params.pageUris.entries()) {
+    await appendPhoto(form, "pages", uri, `page-${index + 1}.jpg`);
+  }
+  return postReception("/reception/delivery-notes", params.token, form);
+}
+
+export async function sendReceptionLabel(params: { token: string; siteCode: string; deliveryId: string; clientRef: string; photoUri: string }) {
+  const form = new FormData();
+  form.append("site_code", params.siteCode);
+  form.append("delivery_id", params.deliveryId);
+  form.append("client_ref", params.clientRef);
+  await appendPhoto(form, "photo", params.photoUri, "label.jpg");
+  return postReception("/reception/labels", params.token, form);
+}
+
+export async function fetchReceptionDelivery(token: string, siteCode: string, deliveryId: string): Promise<ReceptionDelivery> {
+  const query = new URLSearchParams({ site_code: siteCode, delivery_id: deliveryId });
+  const response = await request(`${API_BASE}/reception/delivery?${query.toString()}`, withAuth(token, { method: "GET" }));
+  if (!response.ok) {
+    throw new Error((await response.text()) || translate("reception.load_error"));
+  }
+  return response.json();
 }

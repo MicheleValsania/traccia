@@ -4,16 +4,6 @@ export type OcrWarning = {
   message: string;
 };
 
-export type CaptureUploadResponse = {
-  asset: {
-    id: string;
-    drive_file_id: string;
-    drive_link: string;
-    drive_provider?: string;
-    drive_fallback_reason?: string;
-  };
-};
-
 export type ActiveLotSearchItem = {
   id: string;
   internal_lot_code: string;
@@ -302,6 +292,27 @@ export type InventorySession = {
   started_at: string;
   closed_at?: string | null;
   lines?: InventorySessionLine[];
+};
+
+/** A delivery photographed at reception, as CookOps has read it so far. */
+export type ReceptionLabel = {
+  document_id: string;
+  status: string;
+  created_at: string;
+  lot_id: string | null;
+  internal_lot_code: string;
+  lot_status: string;
+  product: string;
+  supplier_lot_code: string;
+  dlc_date: string | null;
+  to_check: string[];
+  merged_into: string;
+};
+
+export type ReceptionDelivery = {
+  delivery_id: string;
+  delivery_notes: { document_id: string; status: string; created_at: string; page_count: number }[];
+  labels: ReceptionLabel[];
 };
 
 export type TabKey = "camera" | "dashboard" | "temperatures" | "cleaning" | "labels" | "inventory" | "settings";
