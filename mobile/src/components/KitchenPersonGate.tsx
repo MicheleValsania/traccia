@@ -4,6 +4,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import { fetchKitchenPeople, identifyKitchenPerson, KitchenPeopleResponse } from "../api";
 import { useI18n } from "../i18n";
 import { KitchenPerson, registerPersonPrompt } from "../kitchen";
+import { COLORS } from "../styles";
 
 type Person = KitchenPeopleResponse["people"][number];
 type Resolver = (person: KitchenPerson | null) => void;
@@ -94,7 +95,7 @@ export function KitchenPersonGate({ deviceToken }: { deviceToken: string }) {
             <>
               <Text style={styles.title}>{t("kitchen.who")}</Text>
               <Text style={styles.hint}>{t("kitchen.who_hint")}</Text>
-              {loading ? <ActivityIndicator color="#1b8f89" /> : null}
+              {loading ? <ActivityIndicator color={COLORS.primary} /> : null}
               {!loading && !people.length && !error ? <Text style={styles.hint}>{t("kitchen.no_people")}</Text> : null}
               <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
                 {people.map((person) => (
@@ -136,7 +137,7 @@ export function KitchenPersonGate({ deviceToken }: { deviceToken: string }) {
                   </Pressable>
                 ))}
               </View>
-              {busy ? <ActivityIndicator color="#1b8f89" /> : null}
+              {busy ? <ActivityIndicator color={COLORS.primary} /> : null}
               <Pressable style={styles.link} onPress={() => setChosen(null)}>
                 <Text style={styles.linkText}>{t("kitchen.not_me")}</Text>
               </Pressable>
@@ -153,48 +154,48 @@ export function KitchenPersonGate({ deviceToken }: { deviceToken: string }) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(15, 22, 24, 0.55)", justifyContent: "flex-end" },
+  backdrop: { flex: 1, backgroundColor: "rgba(9, 22, 41, 0.6)", justifyContent: "flex-end" },
   sheet: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 20,
     gap: 12,
     maxHeight: "92%",
   },
-  title: { fontSize: 24, fontWeight: "700", color: "#1a3f3b", textAlign: "center" },
-  hint: { fontSize: 15, color: "#5a7370", textAlign: "center" },
+  title: { fontSize: 24, fontWeight: "700", color: COLORS.text, textAlign: "center" },
+  hint: { fontSize: 15, color: COLORS.textMuted, textAlign: "center" },
   list: { maxHeight: 420 },
   listContent: { gap: 10 },
   person: {
     borderWidth: 1.5,
-    borderColor: "#d4dfd8",
+    borderColor: COLORS.borderSoft,
     borderRadius: 14,
     paddingVertical: 18,
     paddingHorizontal: 16,
-    backgroundColor: "#f5f7f5",
+    backgroundColor: COLORS.surface,
   },
-  personName: { fontSize: 20, fontWeight: "600", color: "#1a3f3b", textAlign: "center" },
-  pressed: { backgroundColor: "#e6f2f0" },
+  personName: { fontSize: 20, fontWeight: "600", color: COLORS.text, textAlign: "center" },
+  pressed: { backgroundColor: COLORS.primarySoft },
   dots: { flexDirection: "row", justifyContent: "center", gap: 16, marginVertical: 6 },
-  dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: "#1b8f89" },
-  dotFilled: { backgroundColor: "#1b8f89" },
+  dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: COLORS.primary },
+  dotFilled: { backgroundColor: COLORS.primary },
   keypad: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12, alignSelf: "center", width: 300 },
   key: {
     width: 88,
     height: 68,
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: "#d4dfd8",
+    borderColor: COLORS.borderSoft,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f5f7f5",
+    backgroundColor: COLORS.surface,
   },
   keyEmpty: { borderColor: "transparent", backgroundColor: "transparent" },
-  keyText: { fontSize: 28, fontWeight: "600", color: "#1a3f3b" },
+  keyText: { fontSize: 28, fontWeight: "600", color: COLORS.text },
   link: { alignSelf: "center", padding: 8 },
-  linkText: { color: "#1d6bb3", fontSize: 16, textDecorationLine: "underline" },
-  error: { color: "#c72e42", fontSize: 15, textAlign: "center" },
+  linkText: { color: COLORS.link, fontSize: 16, textDecorationLine: "underline" },
+  error: { color: COLORS.lateText, fontSize: 15, textAlign: "center" },
   cancel: { alignSelf: "center", paddingVertical: 10, paddingHorizontal: 24 },
-  cancelText: { color: "#5a7370", fontSize: 16 },
+  cancelText: { color: COLORS.textMuted, fontSize: 16 },
 });

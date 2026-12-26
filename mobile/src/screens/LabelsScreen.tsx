@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { closeLot, fetchActiveLotsSearch, fetchLabelProfiles, requestLabelPrint } from "../api";
 import { rememberLabel } from "../recentLabels";
 import { ChoiceSelect } from "../components/ChoiceSelect";
+import { Icon } from "../components/Icon";
+import { ScreenHeader } from "../components/ScreenHeader";
 import { FreezeCycles } from "../components/FreezeCycles";
 import { useI18n } from "../i18n";
 import { KitchenCancelled } from "../kitchen";
 import { flushLabelQueue, isNetworkError, queueLabelPrint, queuedLabelPrints } from "../labelQueue";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 import { ActiveLotSearchItem, LabelPrintJob, LabelProfile } from "../types";
 
 type Props = {
@@ -17,6 +19,8 @@ type Props = {
   setError: (value: string) => void;
   /** Template chosen from the home screen's recent labels. */
   initialProfileId?: string;
+  /** The result shows at the top of the screen, the button is at the bottom. */
+  scrollToTop: () => void;
 };
 
 /** Kinds where the origin lot matters (raw material packed, frozen, thawed): the lot search opens by itself. */
@@ -78,6 +82,7 @@ export function LabelsScreen(props: Props) {
   const { t } = useI18n();
   const [profiles, setProfiles] = useState<LabelProfile[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [profileId, setProfileId] = useState("");
   const presetRef = useRef(props.initialProfileId);
   const [labelName, setLabelName] = useState("");
@@ -131,6 +136,7 @@ export function LabelsScreen(props: Props) {
     try {
       const rows = await fetchLabelProfiles(props.token, props.siteCode);
       setProfiles(rows);
+      setLoadFailed(false);
       // A template chosen on the home screen wins; otherwise keep the current one or take the first.
       const preset = presetRef.current;
       presetRef.current = undefined; // used once: a later refresh keeps the cook's choice
@@ -139,6 +145,7 @@ export function LabelsScreen(props: Props) {
         return rows.some((row) => row.id === current && row.is_active !== false) ? current : rows.find((row) => row.is_active !== false)?.id ?? "";
       });
     } catch (e) {
+      setLoadFailed(true);
       props.setError(e instanceof Error ? e.message : t("labels.load_error"));
     } finally {
       setLoading(false);
@@ -298,12 +305,14 @@ export function LabelsScreen(props: Props) {
       setLotsRound((n) => n + 1); // the next label gets a fresh proposal
       setCopies(1);
       setProducedAt(new Date());
+      props.scrollToTop();
     } catch (e) {
       if (e instanceof KitchenCancelled) return;
       if (isNetworkError(e)) {
         await queueLabelPrint({ siteCode: props.siteCode, profileName: profile.name, ...request });
         await refreshQueue();
         setNotice(t("labels.queued"));
+        props.scrollToTop();
       } else if (REFUSAL_MESSAGES[errorCode(e)]) {
         props.setError(t(REFUSAL_MESSAGES[errorCode(e)] ?? ""));
       } else {
@@ -319,35 +328,38 @@ export function LabelsScreen(props: Props) {
   const madeKey = profile && ["FREEZE", "THAW", "OPENING", "VACUUM"].includes(profile.template_type) ? `labels.made.${profile.template_type}` : "labels.made.default";
 
   return (
-    <View style={appStyles.card}>
-      <Text style={appStyles.sectionTitle}>{t("labels.title")}</Text>
-      {/* Result first: below, it would be under the tab bar. */}
-      {notice ? <Text style={appStyles.success}>{notice}</Text> : null}
-      {warnings.map((warning, index) => (
-        <Text key={`${warning.code}-${index}`} style={appStyles.critical}>
-          {warningText(warning)}
-        </Text>
-      ))}
-      <FreezeCycles token={props.token} siteCode={props.siteCode} setError={props.setError} refreshKey={printedRound} />
-      {lastJob ? (
-        <View style={appStyles.draftRow}>
-          <Text style={appStyles.listTitle}>{lastJob.label_name || lastJob.profile_name}</Text>
-          <Text style={appStyles.listMeta}>
-            {t(lastJob.template_type === "FREEZE" ? "labels.use_by.FREEZE" : "labels.use_by.default", {
-              when: lastJob.dlc_at ? momentText(new Date(lastJob.dlc_at)) : isoDayText(lastJob.dlc_date),
-            })}
-          </Text>
-          {lastJob.production_lot_code ? <Text style={appStyles.listMeta}>{t("labels.lot", { lot: lastJob.production_lot_code })}</Text> : null}
+    <>
+      <ScreenHeader title={t("labels.title")} onRefresh={() => void load()} refreshing={loading} />
+      {/* Result first: what was just recorded, then what to check. */}
+      {notice || lastJob ? (
+        <View style={[appStyles.boxOk, { gap: 4 }]}>
+          {notice ? <Text style={appStyles.success}>{notice}</Text> : null}
+          {lastJob ? (
+            <>
+              <Text style={appStyles.listTitle}>{lastJob.label_name || lastJob.profile_name}</Text>
+              <Text style={appStyles.listTitle}>
+                {t(lastJob.template_type === "FREEZE" ? "labels.use_by.FREEZE" : "labels.use_by.default", {
+                  when: lastJob.dlc_at ? momentText(new Date(lastJob.dlc_at)) : isoDayText(lastJob.dlc_date),
+                })}
+              </Text>
+              {lastJob.production_lot_code ? <Text style={appStyles.listTitle}>{t("labels.lot", { lot: lastJob.production_lot_code })}</Text> : null}
+            </>
+          ) : null}
         </View>
       ) : null}
-
-
+      {warnings.map((warning, index) => (
+        <View key={`${warning.code}-${index}`} style={appStyles.boxLate}>
+          <Text style={appStyles.critical}>{warningText(warning)}</Text>
+        </View>
+      ))}
       {queuedCount ? (
-        <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void sendQueue()}>
-          <Text style={appStyles.buttonSecondaryText}>{t("labels.queue_pending", { count: queuedCount })}</Text>
+        <Pressable accessibilityRole="button" style={({ pressed }) => [appStyles.boxTodo, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => void sendQueue()}>
+          <Text style={appStyles.warn}>{t("labels.queue_pending", { count: queuedCount })}</Text>
         </Pressable>
       ) : null}
+      <FreezeCycles token={props.token} siteCode={props.siteCode} setError={props.setError} refreshKey={printedRound} />
 
+      <View style={appStyles.card}>
       <Text style={appStyles.label}>{t("labels.model")}</Text>
       {activeProfiles.length ? (
         <ChoiceSelect
@@ -362,7 +374,7 @@ export function LabelsScreen(props: Props) {
           cancelLabel={t("inv.cancel")}
         />
       ) : (
-        <Text style={appStyles.muted}>{loading ? t("labels.loading_profiles") : t("labels.no_models")}</Text>
+        <Text style={appStyles.muted}>{loading ? t("labels.loading_profiles") : loadFailed ? t("labels.load_error") : t("labels.no_models")}</Text>
       )}
 
       {profile ? (
@@ -373,20 +385,23 @@ export function LabelsScreen(props: Props) {
             value={labelName}
             onChangeText={setLabelName}
             placeholder={profile.name}
-            placeholderTextColor="#8aa29e"
+            placeholderTextColor={COLORS.placeholder}
           />
 
           <Text style={appStyles.label}>{t(`labels.when.${["FREEZE", "THAW", "OPENING", "VACUUM"].includes(profile.template_type) ? profile.template_type : "default"}`)}</Text>
-          <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
-            <Text style={[appStyles.listTitle, { marginRight: 8 }]}>{momentText(producedAt)}</Text>
-            {[-60, -15].map((minutes) => (
-              <Pressable key={minutes} style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => shiftTime(minutes)}>
-                <Text style={appStyles.tabText}>{minutes === -60 ? "−1 h" : "−15 min"}</Text>
+          <Text style={appStyles.figure}>{momentText(producedAt)}</Text>
+          <View style={styles.row}>
+            {[
+              { label: "−1 h", onPress: () => shiftTime(-60) },
+              { label: "−15 min", onPress: () => shiftTime(-15) },
+              { label: t("labels.now"), onPress: () => setProducedAt(new Date()) },
+            ].map((item) => (
+              <Pressable key={item.label} accessibilityRole="button" style={({ pressed }) => [appStyles.tabButton, styles.grow, pressed ? appStyles.tabButtonPressed : undefined]} onPress={item.onPress}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={appStyles.tabText}>
+                  {item.label}
+                </Text>
               </Pressable>
             ))}
-            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setProducedAt(new Date())}>
-              <Text style={appStyles.tabText}>{t("labels.now")}</Text>
-            </Pressable>
           </View>
           {isLate ? (
             <TextInput
@@ -394,7 +409,7 @@ export function LabelsScreen(props: Props) {
               value={lateReason}
               onChangeText={setLateReason}
               placeholder={t("labels.late_reason")}
-              placeholderTextColor="#8aa29e"
+              placeholderTextColor={COLORS.placeholder}
             />
           ) : null}
 
@@ -413,13 +428,13 @@ export function LabelsScreen(props: Props) {
           ) : null}
 
           <Text style={appStyles.label}>{t("labels.copies")}</Text>
-          <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
-            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.max(1, n - 1))}>
-              <Text style={[appStyles.tabText, { fontSize: 20 }]}>−</Text>
+          <View style={[styles.row, { alignItems: "center" }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="−1" style={({ pressed }) => [appStyles.tabButton, styles.step, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.max(1, n - 1))}>
+              <Icon name="minus" />
             </Pressable>
-            <Text style={[appStyles.listTitle, { minWidth: 40, textAlign: "center", fontSize: 22 }]}>{copies}</Text>
-            <Pressable style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.min(200, n + 1))}>
-              <Text style={[appStyles.tabText, { fontSize: 20 }]}>+</Text>
+            <Text style={styles.copies}>{copies}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="+1" style={({ pressed }) => [appStyles.tabButton, styles.step, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setCopies((n) => Math.min(200, n + 1))}>
+              <Icon name="plus" />
             </Pressable>
           </View>
 
@@ -427,8 +442,8 @@ export function LabelsScreen(props: Props) {
             <>
               <Text style={appStyles.label}>{t("labels.origin_lots")}</Text>
               {origins.map((lot) => (
-                <View key={lot.id} style={{ gap: 4 }}>
-                  <Pressable style={appStyles.listItem} onPress={() => removeOrigin(lot.id)}>
+                <View key={lot.id} style={{ gap: 8 }}>
+                  <Pressable accessibilityRole="button" style={[appStyles.listItem, appStyles.listItemSelected]} onPress={() => removeOrigin(lot.id)}>
                     <View style={{ flex: 1 }}>
                       <Text style={appStyles.listTitle}>{lot.display_product_name || lot.internal_lot_code}</Text>
                       <Text style={appStyles.listMeta}>{lotMeta(lot)}</Text>
@@ -439,7 +454,7 @@ export function LabelsScreen(props: Props) {
                       ))}
                       {lot.id === proposedId ? <Text style={appStyles.listMeta}>{t("labels.origin_proposed")}</Text> : null}
                     </View>
-                    <Text style={appStyles.critical}>✕</Text>
+                    <Icon name="close" size={22} />
                   </Pressable>
                   <View style={appStyles.tabsRow}>
                     <Pressable
@@ -468,7 +483,7 @@ export function LabelsScreen(props: Props) {
                   onChangeText={setLotQuery}
                   onSubmitEditing={() => void searchLots()}
                   placeholder={t("labels.search_lot_placeholder")}
-                  placeholderTextColor="#8aa29e"
+                  placeholderTextColor={COLORS.placeholder}
                   returnKeyType="search"
                 />
                 <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void searchLots()} disabled={searching}>
@@ -480,7 +495,7 @@ export function LabelsScreen(props: Props) {
                 .map((lot) => (
                   <Pressable
                     key={lot.id}
-                    style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]}
+                    style={({ pressed }) => [appStyles.listItem, appStyles.listItemInCard, pressed ? appStyles.tabButtonPressed : undefined]}
                     onPress={() => setOrigins((prev) => [...prev, lot])}
                   >
                     <View style={{ flex: 1 }}>
@@ -492,22 +507,22 @@ export function LabelsScreen(props: Props) {
                         </Text>
                       ))}
                     </View>
-                    <Text style={appStyles.linkText}>+</Text>
+                    <Icon name="plus" size={22} />
                   </Pressable>
                 ))}
             </>
           ) : null}
 
           {/* What the label will say (the server confirms the use-by date and gives the lot). */}
-          <View style={[appStyles.draftRow, { borderWidth: 1, borderStyle: "dashed", borderColor: "#8aa29e", padding: 12, gap: 2 }]}>
-            <Text style={[appStyles.listTitle, { fontSize: 18 }]}>{labelName.trim() || profile.name}</Text>
+          <View style={styles.sticker}>
+            <Text style={styles.stickerName}>{labelName.trim() || profile.name}</Text>
             {profile.template_type === "TAKEAWAY" ? (
               <Text style={appStyles.listMeta}>{t("labels.allergens", { list: profile.allergen_text || t("labels.no_allergens") })}</Text>
             ) : (
               <Text style={appStyles.listMeta}>{t(madeKey, { when: momentText(producedAt) })}</Text>
             )}
             {useBy ? (
-              <Text style={[appStyles.listTitle, { fontWeight: "700" }]}>
+              <Text style={styles.stickerDate}>
                 {t(profile.template_type === "FREEZE" ? "labels.use_by.FREEZE" : "labels.use_by.default", {
                   when: useBy.withTime ? momentText(useBy.date) : dayText(useBy.date),
                 })}
@@ -517,16 +532,24 @@ export function LabelsScreen(props: Props) {
             {profile.creates_production_lot ? <Text style={appStyles.listMeta}>{t("labels.lot_on_save")}</Text> : null}
           </View>
 
-          <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]} onPress={() => void record()} disabled={saving}>
+          <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, saving ? appStyles.disabled : undefined]} onPress={() => void record()} disabled={saving}>
             <Text style={appStyles.buttonText}>{saving ? t("inventory.processing") : t("labels.record")}</Text>
           </Pressable>
           <Text style={appStyles.muted}>{t("labels.printer_soon")}</Text>
         </>
       ) : null}
-
-      <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={() => void load()} disabled={loading}>
-        <Text style={appStyles.buttonSecondaryText}>{loading ? t("labels.refreshing_profiles") : t("labels.refresh_profiles")}</Text>
-      </Pressable>
-    </View>
+      </View>
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { flexDirection: "row", gap: 8 },
+  grow: { flex: 1, alignItems: "center", paddingHorizontal: 6 },
+  step: { width: 72, minHeight: 56, alignItems: "center" },
+  copies: { flex: 1, textAlign: "center", fontSize: 32, fontWeight: "800", color: COLORS.text, fontVariant: ["tabular-nums"] },
+  // Black on white with square corners, like the sticker that will go on the tub.
+  sticker: { borderWidth: 2, borderColor: COLORS.text, borderRadius: 3, padding: 14, gap: 4, backgroundColor: COLORS.surface, marginTop: 4 },
+  stickerName: { fontSize: 20, lineHeight: 26, fontWeight: "700", color: COLORS.text },
+  stickerDate: { fontSize: 26, lineHeight: 32, fontWeight: "800", color: COLORS.text, fontVariant: ["tabular-nums"] },
+});

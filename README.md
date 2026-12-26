@@ -112,6 +112,15 @@ For local backend testing:
 EXPO_PUBLIC_API_BASE=http://<YOUR-PC-IP>:8000
 ```
 
+### Mobile interface conventions
+
+- Colours and shared styles live in `mobile/src/styles.ts` (`COLORS`, `appStyles`); no colour values in the screens.
+- Full colour is for states only: green done, yellow to do, red late, expired or out of limits. Navy is the frame and the main action.
+- Text is 14 px or more (navigation labels excepted), touch targets 48 px or more.
+- Every screen starts with `ScreenHeader` (title, reload); icons come from `components/Icon.tsx`, not emoji.
+- `setError` / `setNotice` show the message above the navigation; `setAction` puts the main action of the screen there.
+- A failed load never reads as "nothing to do".
+
 ## Main backend capabilities currently exposed
 
 - authentication and site membership

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { fetchReceptionDelivery } from "../api";
+import { ScreenHeader } from "../components/ScreenHeader";
 import { useI18n } from "../i18n";
 import {
   CurrentDelivery,
@@ -15,7 +16,7 @@ import {
   queuedReception,
   startDelivery,
 } from "../receptionQueue";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 import { ReceptionDelivery, ReceptionLabel } from "../types";
 
 type Props = { token: string; siteCode: string; setError: (value: string) => void };
@@ -162,7 +163,7 @@ export function ReceptionScreen(props: Props) {
       style={({ pressed }) => [
         secondary ? appStyles.buttonSecondary : appStyles.button,
         pressed ? (secondary ? appStyles.buttonSecondaryPressed : appStyles.buttonPressed) : undefined,
-        disabled ? { opacity: 0.5 } : undefined,
+        disabled ? appStyles.disabled : undefined,
       ]}
       onPress={onPress}
       disabled={disabled}
@@ -172,43 +173,62 @@ export function ReceptionScreen(props: Props) {
   );
 
   return (
-    <View style={appStyles.card}>
-      <Text style={appStyles.sectionTitle}>{t("reception.title")}</Text>
-      {notice ? <Text style={appStyles.success}>{notice}</Text> : null}
+    <>
+      <ScreenHeader title={t("reception.title")} />
+      {notice ? (
+        <View style={appStyles.boxOk}>
+          <Text style={appStyles.success}>{notice}</Text>
+        </View>
+      ) : null}
       {waiting ? (
-        <Pressable onPress={() => void send(delivery)}>
-          <Text style={appStyles.critical}>{t("reception.waiting", { count: waiting })}</Text>
+        <Pressable accessibilityRole="button" style={appStyles.boxTodo} onPress={() => void send(delivery)}>
+          <Text style={appStyles.warn}>{t("reception.waiting", { count: waiting })}</Text>
         </Pressable>
       ) : null}
+      <View style={appStyles.card}>
 
       {!delivery ? (
         <>
-          <Text style={appStyles.muted}>{t("reception.steps")}</Text>
+          {t("reception.steps").split("\n").map((step) => {
+            const [number, ...rest] = step.split(". ");
+            return (
+              <View key={step} style={{ flexDirection: "row", gap: 12 }}>
+                <Text style={appStyles.figure}>{number}</Text>
+                <Text style={[appStyles.listEmpty, { flex: 1, paddingTop: 3 }]}>{rest.join(". ")}</Text>
+              </View>
+            );
+          })}
           {button(() => void begin(), t("reception.start"))}
         </>
       ) : !permission?.granted ? (
         button(() => void requestPermission(), t("capture.enable_camera"))
       ) : (
         <>
-          <View style={appStyles.tabsRow}>
+          <View style={[appStyles.segment, { backgroundColor: COLORS.sunken }]}>
             {(["note", "labels"] as Mode[]).map((key) => (
               <Pressable
                 key={key}
-                style={[appStyles.tabButton, mode === key ? appStyles.tabButtonActive : undefined]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === key }}
+                style={[appStyles.segmentItem, mode === key ? appStyles.segmentItemActive : undefined]}
                 onPress={() => setMode(key)}
               >
-                <Text style={[appStyles.tabText, mode === key ? appStyles.tabTextActive : undefined]}>{t(`reception.mode.${key}`)}</Text>
+                <Text style={[appStyles.segmentText, mode === key ? appStyles.tabTextActive : undefined]}>{t(`reception.mode.${key}`)}</Text>
               </Pressable>
             ))}
           </View>
           <Text style={appStyles.muted}>{t(`reception.hint.${mode}`)}</Text>
-          <CameraView ref={cameraRef} style={appStyles.cameraPreview} facing="back" />
+          <View style={appStyles.cameraPreview}>
+            <CameraView ref={cameraRef} style={{ flex: 1 }} facing="back" />
+          </View>
           {mode === "note" ? (
             <>
               {button(() => void shootPage(), shooting ? t("capture.taking") : t("reception.shoot_page", { n: pages.length + 1 }), shooting)}
               {pages.length ? button(() => void sendNote(), t("reception.send_note", { count: pages.length }), shooting, true) : null}
               {pages.length ? (
                 <Pressable
+                  accessibilityRole="button"
+                  style={appStyles.linkButton}
                   onPress={() => {
                     void dropPhotos(pages);
                     setPages([]);
@@ -242,6 +262,7 @@ export function ReceptionScreen(props: Props) {
           {button(() => void finish(), t("reception.finish"), shooting || pages.length > 0, true)}
         </>
       )}
-    </View>
+      </View>
+    </>
   );
 }

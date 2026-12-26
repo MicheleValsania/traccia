@@ -4,7 +4,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { endFreezeCycle, fetchOpenFreezeCycles } from "../api";
 import { useI18n } from "../i18n";
 import { KitchenCancelled } from "../kitchen";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 import { FreezeCycle, FreezeLimits } from "../types";
 
 type Props = {
@@ -69,29 +69,30 @@ export function FreezeCycles({ token, siteCode, setError, refreshKey }: Props) {
 
   if (!cycles.length && !message) return null;
   return (
-    <View style={[appStyles.draftRow, { gap: 6 }]}>
-      <Text style={appStyles.listTitle}>{t("freeze.title")}</Text>
+    <View style={appStyles.card}>
+      <Text style={appStyles.sectionTitle}>{t("freeze.title")}</Text>
       {limits ? <Text style={appStyles.listMeta}>{t("freeze.limits", { temp: limits.core_temp_max_c ?? "—" })}</Text> : null}
       {message ? <Text style={appStyles.success}>{message}</Text> : null}
       {cycles.map((cycle) => {
         const value = temperatures[cycle.id] ?? "";
         const above = limits?.core_temp_max_c != null && value !== "" && Number(value.replace(",", ".")) > limits.core_temp_max_c;
         return (
-          <View key={cycle.id} style={{ gap: 4 }}>
+          <View key={cycle.id} style={[appStyles.draftRow, { gap: 8 }]}>
+            <Text style={appStyles.listTitle}>{cycle.label_name}</Text>
             <Text style={appStyles.listMeta}>
-              {[cycle.label_name, cycle.lot_code, t("freeze.started", { when: momentText(cycle.freeze?.cycle_start ?? cycle.produced_at) })].filter(Boolean).join(" · ")}
+              {[cycle.lot_code, t("freeze.started", { when: momentText(cycle.freeze?.cycle_start ?? cycle.produced_at) })].filter(Boolean).join(" · ")}
             </Text>
-            <View style={[appStyles.tabsRow, { alignItems: "center" }]}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
               <TextInput
-                style={[appStyles.input, { flex: 1 }]}
+                style={[appStyles.input, { flex: 1, minWidth: 0 }]}
                 value={value}
                 onChangeText={(text) => setTemperatures({ ...temperatures, [cycle.id]: text })}
                 placeholder={t("freeze.core_temp")}
-                placeholderTextColor="#8aa29e"
+                placeholderTextColor={COLORS.placeholder}
                 keyboardType="numbers-and-punctuation"
               />
               <Pressable
-                style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined]}
+                style={({ pressed }) => [appStyles.tabButton, pressed ? appStyles.tabButtonPressed : undefined, busy === cycle.id || !value ? appStyles.disabled : undefined]}
                 onPress={() => void end(cycle)}
                 disabled={busy === cycle.id || !value}
               >
@@ -104,7 +105,7 @@ export function FreezeCycles({ token, siteCode, setError, refreshKey }: Props) {
                 value={actions[cycle.id] ?? ""}
                 onChangeText={(text) => setActions({ ...actions, [cycle.id]: text })}
                 placeholder={t("freeze.immediate_action")}
-                placeholderTextColor="#8aa29e"
+                placeholderTextColor={COLORS.placeholder}
               />
             ) : null}
           </View>

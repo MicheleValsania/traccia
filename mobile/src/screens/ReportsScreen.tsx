@@ -1,16 +1,20 @@
 import React from "react";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AlertResolutionReason, fetchAlerts, reportCsvUrl, reportPdfUrl, reportTemperatureCsvUrl, updateAlertStatus } from "../api";
+import { Icon } from "../components/Icon";
+import { readableError } from "../format";
 import { useI18n } from "../i18n";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 import { AlertItem } from "../types";
 
 type Props = {
   siteCode: string;
   token: string;
+  /** Shown between the alerts and the registers. */
+  children?: React.ReactNode;
 };
 
 function formatDateFr(dateIso: string | null): string {
@@ -40,61 +44,50 @@ function AlertRow({
   onMark: (alertId: string, reason: AlertResolutionReason) => void;
 }) {
   const { t } = useI18n();
-  const alertLabels: Record<AlertItem["alert_type"], string> = {
-    EXPIRY_D3: t("reports.expires_in", { days: 3 }),
-    EXPIRY_D2: t("reports.expires_in", { days: 2 }),
-    EXPIRY_D1: t("reports.expires_in", { days: 1 }),
-    EXPIRED: t("reports.expires_today"),
-  };
-  const alertActions: Array<{ reason: AlertResolutionReason; label: string; style: "secondary" | "danger" | "primary" }> = [
-    { reason: "CONSUMED", label: t("reports.resolve.consumed"), style: "secondary" },
-    { reason: "DISCARDED", label: t("reports.resolve.discarded"), style: "danger" },
-    { reason: "TRANSFORMED", label: t("reports.resolve.transformed"), style: "primary" },
+  const days = alert.days_to_expiry;
+  const expired = days !== null && days <= 0;
+  const actions: Array<{ reason: AlertResolutionReason; label: string }> = [
+    { reason: "CONSUMED", label: t("reports.resolve.consumed") },
+    { reason: "TRANSFORMED", label: t("reports.resolve.transformed") },
+    { reason: "DISCARDED", label: t("reports.resolve.discarded") },
   ];
+  const typeDays = { EXPIRY_D3: 3, EXPIRY_D2: 2, EXPIRY_D1: 1, EXPIRED: 0 }[alert.alert_type];
+  const shown = days ?? typeDays;
   return (
-    <View style={appStyles.draftRow}>
-      <Text style={appStyles.infoText}>{alert.lot_code} - {alertLabels[alert.alert_type]}</Text>
-      <Text style={appStyles.tokenPreview}>{t("reports.supplier", { value: alert.supplier_name || "-" })}</Text>
-      <Text style={appStyles.tokenPreview}>{t("reports.supplier_lot", { value: alert.supplier_lot_code || "-" })}</Text>
-      <Text style={appStyles.tokenPreview}>{t("reports.dlc", { value: formatDateFr(alert.dlc_date) })}</Text>
-      {alert.days_to_expiry !== null ? (
-        <Text style={alert.days_to_expiry < 0 ? appStyles.critical : appStyles.warn}>
-          {alert.days_to_expiry < 0
-            ? t("reports.expired", { days: Math.abs(alert.days_to_expiry) })
-            : alert.days_to_expiry === 0
-              ? t("reports.expires_today")
-              : t("reports.expires_in", { days: alert.days_to_expiry })}
-        </Text>
-      ) : null}
-      <Text style={appStyles.tokenPreview}>{t("reports.close_as")}</Text>
-      <View style={appStyles.tabsRow}>
-        {alertActions.map((action) => {
-          const buttonStyle =
-            action.style === "secondary"
-              ? appStyles.buttonSecondary
-              : action.style === "danger"
-                ? appStyles.buttonDanger
-                : appStyles.button;
-          const pressedStyle =
-            action.style === "secondary"
-              ? appStyles.buttonSecondaryPressed
-              : action.style === "danger"
-                ? appStyles.buttonDangerPressed
-                : appStyles.buttonPressed;
-          const textStyle =
-            action.style === "secondary" ? appStyles.buttonSecondaryText : appStyles.buttonText;
-
-          return (
-            <Pressable
-              key={action.reason}
-              style={({ pressed }) => [buttonStyle, { flex: 1, marginTop: 4, minWidth: 96 }, pressed ? pressedStyle : undefined]}
-              onPress={() => onMark(alert.id, action.reason)}
-              disabled={!canAct}
+    <View style={[appStyles.card, { gap: 8 }]}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <Text style={[appStyles.listTitle, { flexGrow: 1 }]}>{alert.lot_code}</Text>
+        <View style={[appStyles.statusPill, expired ? appStyles.statusLate : appStyles.statusPending]}>
+          <Text style={expired ? appStyles.statusLateText : appStyles.statusPendingText}>
+            {shown < 0 ? t("reports.expired", { days: Math.abs(shown) }) : shown === 0 ? t("reports.expires_today") : t("reports.expires_in", { days: shown })}
+          </Text>
+        </View>
+      </View>
+      <View>
+        <Text style={appStyles.listMeta}>{t("reports.dlc", { value: formatDateFr(alert.dlc_date) })}</Text>
+        <Text style={appStyles.listMeta}>{t("reports.supplier", { value: alert.supplier_name || "-" })}</Text>
+        <Text style={appStyles.listMeta}>{t("reports.supplier_lot", { value: alert.supplier_lot_code || "-" })}</Text>
+      </View>
+      <Text style={appStyles.label}>{t("reports.close_as")}</Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {actions.map((action) => (
+          <Pressable
+            key={action.reason}
+            accessibilityRole="button"
+            style={({ pressed }) => [appStyles.buttonSecondary, { flex: 1 }, pressed ? appStyles.buttonSecondaryPressed : undefined]}
+            onPress={() => onMark(alert.id, action.reason)}
+            disabled={!canAct}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              style={[appStyles.buttonSecondaryText, { fontSize: 15 }, action.reason === "DISCARDED" ? appStyles.buttonDangerText : undefined]}
             >
-              <Text style={textStyle}>{action.label}</Text>
-            </Pressable>
-          );
-        })}
+              {action.label}
+            </Text>
+          </Pressable>
+        ))}
       </View>
     </View>
   );
@@ -103,7 +96,7 @@ function AlertRow({
 export function ReportsScreen(props: Props) {
   const { t } = useI18n();
   const [alerts, setAlerts] = React.useState<AlertItem[]>([]);
-  const [loadingAlerts, setLoadingAlerts] = React.useState(false);
+  const [loadingAlerts, setLoadingAlerts] = React.useState(true);
   const [downloadingReport, setDownloadingReport] = React.useState<string | null>(null);
   const [error, setError] = React.useState("");
   const csv = reportCsvUrl(props.siteCode);
@@ -175,67 +168,84 @@ export function ReportsScreen(props: Props) {
     { today: [] as AlertItem[], d1: [] as AlertItem[], d2: [] as AlertItem[], d3: [] as AlertItem[], other: [] as AlertItem[] },
   );
 
-  return (
-    <View style={appStyles.card}>
-      <Text style={appStyles.sectionTitle}>{t("reports.dashboard")}</Text>
-      <Text style={appStyles.tokenPreview}>{t("labels.site", { value: props.siteCode })}</Text>
+  const buckets = [
+    { key: "today", rows: grouped.today, label: t("reports.today_short"), ground: COLORS.late, ink: "#ffffff" },
+    { key: "d1", rows: grouped.d1, label: t("reports.day_short", { n: 1 }), ground: COLORS.todo, ink: COLORS.text },
+    { key: "d2", rows: grouped.d2, label: t("reports.day_short", { n: 2 }), ground: COLORS.todoSoft, ink: COLORS.text },
+    { key: "d3", rows: grouped.d3, label: t("reports.day_short", { n: 3 }), ground: COLORS.todoSoft, ink: COLORS.text },
+  ];
+  const reports = [
+    { url: csv, file: "lots_report.csv", type: "text/csv", label: t("reports.open_csv") },
+    { url: pdf, file: "lots_report.pdf", type: "application/pdf", label: t("reports.open_pdf") },
+    { url: tempCsv, file: "temperature_register.csv", type: "text/csv", label: t("reports.open_temp_csv") },
+  ];
 
-      <View style={appStyles.tabsRow}>
-        <View style={[appStyles.tabButton, { flex: 1, minWidth: 68 }]}> 
-          <Text style={appStyles.tabText}>{t("reports.today_short")}</Text>
-          <Text style={grouped.today.length > 0 ? appStyles.critical : appStyles.tokenPreview}>{grouped.today.length}</Text>
+  return (
+    <>
+      <View style={appStyles.section}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={[appStyles.sectionTitle, { flex: 1 }]}>{t("reports.dashboard")}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={loadingAlerts ? t("reports.loading") : t("reports.refresh_alerts")}
+            style={({ pressed }) => [appStyles.topBarButton, pressed || loadingAlerts ? appStyles.tabButtonPressed : undefined]}
+            onPress={refreshAlerts}
+            disabled={!props.token || loadingAlerts}
+          >
+            <Icon name="refresh" />
+          </Pressable>
         </View>
-        <View style={[appStyles.tabButton, { flex: 1, minWidth: 68 }]}> 
-          <Text style={appStyles.tabText}>D-1</Text>
-          <Text style={grouped.d1.length > 0 ? appStyles.warn : appStyles.tokenPreview}>{grouped.d1.length}</Text>
-        </View>
-        <View style={[appStyles.tabButton, { flex: 1, minWidth: 68 }]}> 
-          <Text style={appStyles.tabText}>D-2</Text>
-          <Text style={grouped.d2.length > 0 ? appStyles.warn : appStyles.tokenPreview}>{grouped.d2.length}</Text>
-        </View>
-        <View style={[appStyles.tabButton, { flex: 1, minWidth: 68 }]}> 
-          <Text style={appStyles.tabText}>D-3</Text>
-          <Text style={grouped.d3.length > 0 ? appStyles.infoText : appStyles.tokenPreview}>{grouped.d3.length}</Text>
-        </View>
+        {error ? (
+          <View style={appStyles.boxLate}>
+            <Text style={appStyles.error}>{readableError(error, t)}</Text>
+          </View>
+        ) : null}
+        {alerts.length ? (
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {buckets.map((bucket) => {
+              const some = bucket.rows.length > 0;
+              return (
+                <View key={bucket.key} style={[styles.bucket, bucket.key === "today" ? { flex: 1.4 } : undefined, some ? { backgroundColor: bucket.ground } : undefined]}>
+                  <Text style={[appStyles.figure, { color: some ? bucket.ink : COLORS.textMuted }]}>{bucket.rows.length}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[appStyles.infoText, { color: some ? bucket.ink : COLORS.textMuted }]}>
+                    {bucket.label}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : !error && !loadingAlerts ? (
+          // Only once the server has answered: a failed load is not "no alert".
+          <View style={appStyles.boxOk}>
+            <Text style={appStyles.success}>{t("reports.no_alerts")}</Text>
+          </View>
+        ) : null}
+        {[...buckets.flatMap((bucket) => bucket.rows), ...grouped.other].map((alert) => (
+          <AlertRow key={alert.id} alert={alert} canAct={!!props.token} onMark={markAlert} />
+        ))}
       </View>
 
-      <Pressable style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={refreshAlerts} disabled={!props.token || loadingAlerts}>
-        <Text style={appStyles.linkText}>{loadingAlerts ? t("reports.loading") : t("reports.refresh_alerts")}</Text>
-      </Pressable>
+      {props.children}
 
-      {grouped.today.length > 0 ? <Text style={appStyles.sectionTitle}>{t("reports.today_section")}</Text> : null}
-      {grouped.today.map((alert) => (
-        <AlertRow key={alert.id} alert={alert} canAct={!!props.token} onMark={markAlert} />
-      ))}
-
-      {grouped.d1.length > 0 ? <Text style={appStyles.sectionTitle}>{t("reports.d1_section")}</Text> : null}
-      {grouped.d1.map((alert) => (
-        <AlertRow key={alert.id} alert={alert} canAct={!!props.token} onMark={markAlert} />
-      ))}
-
-      {grouped.d2.length > 0 ? <Text style={appStyles.sectionTitle}>{t("reports.d2_section")}</Text> : null}
-      {grouped.d2.map((alert) => (
-        <AlertRow key={alert.id} alert={alert} canAct={!!props.token} onMark={markAlert} />
-      ))}
-
-      {grouped.d3.length > 0 ? <Text style={appStyles.sectionTitle}>{t("reports.d3_section")}</Text> : null}
-      {grouped.d3.map((alert) => (
-        <AlertRow key={alert.id} alert={alert} canAct={!!props.token} onMark={markAlert} />
-      ))}
-
-      {!alerts.length ? <Text>{t("reports.no_alerts")}</Text> : null}
-
-      <Text style={appStyles.sectionTitle}>{t("reports.report")}</Text>
-      <Pressable style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => void openAuthenticatedReport(csv, "lots_report.csv", "text/csv")} disabled={!props.token || !!downloadingReport}>
-        <Text style={appStyles.linkText}>{downloadingReport === "lots_report.csv" ? t("reports.preparing") : t("reports.open_csv")}</Text>
-      </Pressable>
-      <Pressable style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => void openAuthenticatedReport(pdf, "lots_report.pdf", "application/pdf")} disabled={!props.token || !!downloadingReport}>
-        <Text style={appStyles.linkText}>{downloadingReport === "lots_report.pdf" ? t("reports.preparing") : t("reports.open_pdf")}</Text>
-      </Pressable>
-      <Pressable style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => void openAuthenticatedReport(tempCsv, "temperature_register.csv", "text/csv")} disabled={!props.token || !!downloadingReport}>
-        <Text style={appStyles.linkText}>{downloadingReport === "temperature_register.csv" ? t("reports.preparing") : t("reports.open_temp_csv")}</Text>
-      </Pressable>
-      {error ? <Text style={appStyles.error}>{error}</Text> : null}
-    </View>
+      <View style={appStyles.section}>
+        <Text style={appStyles.sectionTitle}>{t("reports.report")}</Text>
+        {reports.map((report) => (
+          <Pressable
+            key={report.file}
+            accessibilityRole="button"
+            style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]}
+            onPress={() => void openAuthenticatedReport(report.url, report.file, report.type)}
+            disabled={!props.token || !!downloadingReport}
+          >
+            <Icon name="file" />
+            <Text style={[appStyles.listTitle, { flex: 1 }]}>{downloadingReport === report.file ? t("reports.preparing") : report.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  bucket: { flex: 1, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 6, alignItems: "center", backgroundColor: COLORS.surface },
+});

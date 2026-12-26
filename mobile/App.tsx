@@ -1,15 +1,18 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useRef, useState } from "react";
-import { Pressable, SafeAreaView, ScrollView, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Keyboard, Platform, Pressable, SafeAreaView, ScrollView, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { ApiStatusError, fetchMe, loginToken, pairKitchenPhone } from "./src/api";
 import { chefsideLogoXml } from "./src/assets/chefsideLogoXml";
 import { AuthCard } from "./src/components/AuthCard";
+import { Icon, IconName } from "./src/components/Icon";
 import { KitchenPersonGate } from "./src/components/KitchenPersonGate";
 import { OilChecks } from "./src/components/OilChecks";
+import { ScreenHeader, TileWall } from "./src/components/ScreenHeader";
 import { clearPerson, currentPerson, setKitchenMode, subscribeKitchen } from "./src/kitchen";
+import { readableError } from "./src/format";
 import { LANGUAGE_OPTIONS, I18nProvider, useI18n } from "./src/i18n";
 import { CleaningScreen } from "./src/screens/CleaningScreen";
 import { LabelsScreen } from "./src/screens/LabelsScreen";
@@ -18,12 +21,13 @@ import { ReportsScreen } from "./src/screens/ReportsScreen";
 import { TemperatureScreen } from "./src/screens/TemperatureScreen";
 import { InventoryScreen } from "./src/screens/InventoryScreen";
 import { TodayScreen } from "./src/screens/TodayScreen";
-import { appStyles } from "./src/styles";
-import { MeMembership, TabKey } from "./src/types";
+import { appStyles, COLORS } from "./src/styles";
+import { MeMembership, ScreenAction, TabKey } from "./src/types";
 
 const SITE_STORAGE_KEY = "traccia.site.code";
 // Remembered session: only the CookOps token and the username, never the password.
 const SESSION_STORAGE_KEY = "traccia.session.v1";
+const NOTICE_MS = 5000;
 
 // kitchen: the token is the shared kitchen phone's (it reads; people sign their changes with a PIN).
 type StoredSession = { token: string; username: string; kitchen?: boolean };
@@ -50,18 +54,22 @@ function forgetStoredSession() {
 function AppShell() {
   const { language, setLanguage, t } = useI18n();
   // Daily work only; camera and settings live in the top bar.
-  const tabs: Array<{ key: TabKey; icon: string; label: string }> = [
-    { key: "dashboard", icon: "\u{1F37D}\uFE0F", label: t("tab.dashboard") },
-    { key: "temperatures", icon: "\u{1F321}\uFE0F", label: t("tab.temperatures") },
-    { key: "cleaning", icon: "\u{1F9FD}", label: t("tab.cleaning") },
-    { key: "labels", icon: "\u{1F3F7}\uFE0F", label: t("tab.labels") },
-    { key: "inventory", icon: "\u{1F4E6}", label: t("tab.inventory") },
+  const tabs: Array<{ key: TabKey; icon: IconName; label: string }> = [
+    { key: "dashboard", icon: "home", label: t("tab.dashboard") },
+    { key: "temperatures", icon: "temperature", label: t("tab.temperatures") },
+    { key: "cleaning", icon: "cleaning", label: t("tab.cleaning") },
+    { key: "labels", icon: "label", label: t("tab.labels") },
+    { key: "inventory", icon: "inventory", label: t("tab.inventory") },
   ];
 
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   // Label template chosen from the home screen (recent labels); the labels screen opens on it.
   const [labelPreset, setLabelPreset] = useState("");
-  const [navHint, setNavHint] = useState("");
+  // Main action of the screen (e.g. validate the ticked cleanings): always in reach above the navigation.
+  const [action, setAction] = useState<ScreenAction | null>(null);
+  // Last thing done, shown for a few seconds where the thumb is.
+  const [notice, setNoticeText] = useState("");
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [siteCode, setSiteCode] = useState("");
   const [siteLoaded, setSiteLoaded] = useState(false);
   const [username, setUsername] = useState("");
@@ -76,12 +84,21 @@ function AppShell() {
   const [, setKitchenTick] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNoticeText(""), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // While typing, the navigation leaves its place to the form.
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardDidShow", (event) => setKeyboardHeight(event.endCoordinates.height));
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setKeyboardHeight(0));
     return () => {
-      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+      shown.remove();
+      hidden.remove();
     };
   }, []);
 
@@ -226,18 +243,34 @@ function AppShell() {
     setToken("");
     setError("");
     setMemberships([]);
+    setNotice("");
     setActiveTab("dashboard");
   }
 
-  function showNavHint(label: string) {
-    setNavHint(label);
-    if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
-    hintTimerRef.current = setTimeout(() => setNavHint(""), 900);
+  /** Something went well: an earlier error is over. */
+  const setNotice = useCallback((text: string) => {
+    setNoticeText(text);
+    if (text) setError("");
+  }, []);
+
+  /** Each screen opens at its top, without the messages of the previous one. */
+  function openTab(tab: TabKey) {
+    setActiveTab(tab);
+    setError("");
+    setNotice("");
+    scrollToTop(false);
   }
 
+  function scrollToTop(animated = true) {
+    scrollRef.current?.scrollTo({ y: 0, animated });
+  }
+
+  const person = currentPerson();
+
   return (
-    <SafeAreaView style={token ? appStyles.safe : appStyles.authSafe}>
-      <StatusBar style={token ? "dark" : "light"} />
+    <SafeAreaView style={appStyles.safe}>
+      <StatusBar style="light" />
+      {!token ? <TileWall /> : null}
       {token ? (
         <View style={appStyles.topBar}>
           <Text style={appStyles.topBarTitle} numberOfLines={1}>
@@ -246,61 +279,59 @@ function AppShell() {
           {kitchen ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={currentPerson() ? t("kitchen.switch_person") : t("kitchen.phone")}
+              accessibilityLabel={person ? t("kitchen.switch_person") : t("kitchen.phone")}
               style={appStyles.kitchenChip}
               onPress={() => clearPerson()}
             >
+              <Icon name="person" size={20} color={COLORS.onPrimary} />
               <Text style={appStyles.kitchenChipText} numberOfLines={1}>
-                {currentPerson()
-                  ? `\u{1F464} ${currentPerson()?.firstName ?? ""}${currentPerson()?.lastName ? ` ${currentPerson()?.lastName.slice(0, 1)}.` : ""}`
-                  : `\u{1F37D}\uFE0F ${t("kitchen.phone_short")}`}
+                {person ? `${person.firstName}${person.lastName ? ` ${person.lastName.slice(0, 1)}.` : ""}` : t("kitchen.phone_short")}
               </Text>
             </Pressable>
           ) : null}
-          <Pressable
-            accessibilityLabel={t("tab.camera")}
-            style={[appStyles.topBarButton, activeTab === "camera" ? appStyles.topBarButtonActive : undefined]}
-            onPress={() => setActiveTab("camera")}
-          >
-            <Text style={appStyles.topBarIcon}>{"\u{1F4F7}"}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel={t("tab.settings")}
-            style={[appStyles.topBarButton, activeTab === "settings" ? appStyles.topBarButtonActive : undefined]}
-            onPress={() => setActiveTab("settings")}
-          >
-            <Text style={appStyles.topBarIcon}>{"\u2699\uFE0F"}</Text>
-          </Pressable>
+          {([
+            { key: "camera", icon: "delivery" },
+            { key: "settings", icon: "settings" },
+          ] as const).map((item) => (
+            <Pressable
+              key={item.key}
+              accessibilityRole="button"
+              accessibilityLabel={t(`tab.${item.key}`)}
+              accessibilityState={{ selected: activeTab === item.key }}
+              style={({ pressed }) => [
+                appStyles.topBarButton,
+                activeTab === item.key ? appStyles.topBarButtonActive : undefined,
+                pressed ? appStyles.tabButtonPressed : undefined,
+              ]}
+              onPress={() => openTab(item.key)}
+            >
+              <Icon name={item.icon} color={activeTab === item.key ? COLORS.primary : COLORS.onPrimary} />
+            </Pressable>
+          ))}
         </View>
       ) : null}
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={[appStyles.container, token ? { paddingBottom: 176 } : undefined]}
+        style={token ? appStyles.ground : undefined}
+        contentContainerStyle={[
+          appStyles.container,
+          !token ? { flexGrow: 1 } : undefined,
+          // Android does not always shrink the window for the keyboard: leave room to scroll the field above it.
+          keyboardHeight && Platform.OS === "android" ? { paddingBottom: keyboardHeight + 24 } : undefined,
+        ]}
+        automaticallyAdjustKeyboardInsets
         // A tap on a suggestion must select it even with the keyboard open (not only close the keyboard).
         keyboardShouldPersistTaps="handled"
       >
         {!token && sessionChecked ? (
           <View style={appStyles.authLanding}>
             <View style={appStyles.authLogoCard}>
-              <SvgXml xml={chefsideLogoXml} width={220} height={66} />
+              <SvgXml xml={chefsideLogoXml} width={196} height={56} />
             </View>
-            <View style={appStyles.tabsRow}>
-              {LANGUAGE_OPTIONS.map((option) => (
-                <Pressable
-                  key={option}
-                  style={({ pressed }) => [
-                    appStyles.tabButton,
-                    option === language ? appStyles.tabButtonActive : undefined,
-                    pressed ? appStyles.tabButtonPressed : undefined,
-                  ]}
-                  onPress={() => setLanguage(option)}
-                >
-                  <Text style={[appStyles.tabText, option === language ? appStyles.tabTextActive : undefined]}>{t(`lang.${option}`)}</Text>
-                </Pressable>
-              ))}
+            <View style={{ gap: 4 }}>
+              <Text style={appStyles.authTitle}>{t("app.title")}</Text>
+              <Text style={appStyles.authSubtitle}>{t("app.subtitle")}</Text>
             </View>
-            <Text style={appStyles.authTitle}>{t("app.title")}</Text>
-            <Text style={appStyles.authSubtitle}>{t("app.subtitle")}</Text>
             <AuthCard
               username={username}
               setUsername={setUsername}
@@ -310,7 +341,21 @@ function AppShell() {
               remember={remember}
               setRemember={setRemember}
               onLogin={login}
+              error={error}
             />
+            <View style={appStyles.tabsRow}>
+              {LANGUAGE_OPTIONS.map((option) => (
+                <Pressable
+                  key={option}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: option === language }}
+                  style={[appStyles.authLanguage, option === language ? appStyles.authLanguageActive : undefined]}
+                  onPress={() => setLanguage(option)}
+                >
+                  <Text style={[appStyles.authLanguageText, option === language ? appStyles.authLanguageTextActive : undefined]}>{t(`lang.${option}`)}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         ) : null}
 
@@ -319,65 +364,50 @@ function AppShell() {
           <TodayScreen
             token={token}
             siteCode={siteCode}
-            onNavigate={setActiveTab}
+            onNavigate={openTab}
             onOpenLabel={(profileId) => {
               setLabelPreset(profileId);
-              setActiveTab("labels");
+              openTab("labels");
             }}
           />
         ) : null}
-        {token && siteCode && activeTab === "dashboard" ? <OilChecks siteCode={siteCode} token={token} /> : null}
-        {token && siteCode && activeTab === "dashboard" ? <ReportsScreen siteCode={siteCode} token={token} /> : null}
-        {token && siteCode && activeTab === "temperatures" ? <TemperatureScreen token={token} siteCode={siteCode} setError={setError} /> : null}
-        {token && siteCode && activeTab === "cleaning" ? <CleaningScreen token={token} siteCode={siteCode} setError={setError} /> : null}
-        {token && siteCode && activeTab === "labels" ? <LabelsScreen key={labelPreset || "labels"} token={token} siteCode={siteCode} setError={setError} initialProfileId={labelPreset || undefined} /> : null}
-        {token && siteCode && activeTab === "inventory" ? <InventoryScreen token={token} siteCode={siteCode} setError={setError} scrollToTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} /> : null}
+        {token && siteCode && activeTab === "dashboard" ? (
+          <ReportsScreen siteCode={siteCode} token={token}>
+            <OilChecks siteCode={siteCode} token={token} />
+          </ReportsScreen>
+        ) : null}
+        {token && siteCode && activeTab === "temperatures" ? <TemperatureScreen token={token} siteCode={siteCode} setError={setError} setNotice={setNotice} scrollToTop={scrollToTop} /> : null}
+        {token && siteCode && activeTab === "cleaning" ? <CleaningScreen token={token} siteCode={siteCode} setError={setError} setNotice={setNotice} setAction={setAction} /> : null}
+        {token && siteCode && activeTab === "labels" ? <LabelsScreen key={labelPreset || "labels"} token={token} siteCode={siteCode} setError={setError} initialProfileId={labelPreset || undefined} scrollToTop={scrollToTop} /> : null}
+        {token && siteCode && activeTab === "inventory" ? <InventoryScreen token={token} siteCode={siteCode} setError={setError} scrollToTop={scrollToTop} /> : null}
 
         {token && activeTab === "settings" ? (
-          <View style={appStyles.card}>
-            <Text style={appStyles.sectionTitle}>{t("settings.title")}</Text>
-            <Text style={appStyles.tokenPreview}>
-              {kitchen ? t("kitchen.settings_paired", { value: username }) : t("settings.user", { value: username })}
-            </Text>
-            <Text style={appStyles.tokenPreview}>{t("settings.site", { value: siteCode })}</Text>
-            <Text style={appStyles.tokenPreview}>{t("settings.available_sites")}</Text>
-            {memberships.length ? (
-              <View style={appStyles.tabsRow}>
-                {memberships.map((membership) => (
-                  <Pressable
-                    key={`${membership.site_code}-${membership.role}`}
-                    style={({ pressed }) => [
-                      appStyles.tabButton,
-                      membership.site_code === siteCode ? appStyles.tabButtonActive : undefined,
-                      pressed ? appStyles.tabButtonPressed : undefined,
-                    ]}
-                    onPress={() => setSiteCode(membership.site_code)}
-                  >
-                    <Text style={[appStyles.tabText, membership.site_code === siteCode ? appStyles.tabTextActive : undefined]}>{`${membership.site_name} (${membership.site_code})`}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : (
-              <Text style={appStyles.tokenPreview}>{t("settings.no_sites")}</Text>
-            )}
-
-            <Text style={appStyles.label}>{t("settings.language")}</Text>
-            <View style={appStyles.tabsRow}>
-              {LANGUAGE_OPTIONS.map((option) => (
-                <Pressable
-                  key={`settings-${option}`}
-                  style={({ pressed }) => [
-                    appStyles.tabButton,
-                    option === language ? appStyles.tabButtonActive : undefined,
-                    pressed ? appStyles.tabButtonPressed : undefined,
-                  ]}
-                  onPress={() => setLanguage(option)}
-                >
-                  <Text style={[appStyles.tabText, option === language ? appStyles.tabTextActive : undefined]}>{t(`lang.${option}`)}</Text>
-                </Pressable>
-              ))}
-            </View>
-
+          <>
+            <ScreenHeader title={t("settings.title")} subtitle={kitchen ? t("kitchen.settings_paired", { value: username }) : t("settings.user", { value: username })} />
+            <View style={appStyles.card}>
+              <Text style={appStyles.sectionTitle}>{t("settings.available_sites")}</Text>
+              {memberships.length ? (
+                memberships.map((membership) => {
+                  const active = membership.site_code === siteCode;
+                  return (
+                    <Pressable
+                      key={`${membership.site_code}-${membership.role}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: active }}
+                      style={({ pressed }) => [appStyles.listItem, appStyles.listItemInCard, active ? appStyles.listItemSelected : undefined, pressed ? appStyles.tabButtonPressed : undefined]}
+                      onPress={() => setSiteCode(membership.site_code)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={appStyles.listTitle}>{membership.site_name}</Text>
+                        <Text style={appStyles.listMeta}>{membership.site_code}</Text>
+                      </View>
+                      {active ? <Icon name="check" /> : null}
+                    </Pressable>
+                  );
+                })
+              ) : (
+                <Text style={appStyles.muted}>{t("settings.no_sites")}</Text>
+              )}
             <Pressable
               style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
               onPress={async () => {
@@ -391,7 +421,27 @@ function AppShell() {
             >
               <Text style={appStyles.buttonSecondaryText}>{t("settings.reload_sites")}</Text>
             </Pressable>
-            <Text style={appStyles.label}>{t("kitchen.settings_title")}</Text>
+            </View>
+
+            <View style={appStyles.card}>
+              <Text style={appStyles.sectionTitle}>{t("settings.language")}</Text>
+              <View style={[appStyles.segment, { backgroundColor: COLORS.sunken }]}>
+                {LANGUAGE_OPTIONS.map((option) => (
+                  <Pressable
+                    key={`settings-${option}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: option === language }}
+                    style={[appStyles.segmentItem, option === language ? appStyles.segmentItemActive : undefined]}
+                    onPress={() => setLanguage(option)}
+                  >
+                    <Text style={[appStyles.segmentText, option === language ? appStyles.tabTextActive : undefined]}>{t(`lang.${option}`)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+
+            <View style={appStyles.card}>
+            <Text style={appStyles.sectionTitle}>{t("kitchen.settings_title")}</Text>
             {kitchen ? (
               <Text style={appStyles.muted}>{t("kitchen.settings_on")}</Text>
             ) : (
@@ -424,46 +474,69 @@ function AppShell() {
                 )}
               </>
             )}
+            </View>
             <Pressable style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]} onPress={logout}>
-              <Text style={appStyles.buttonSecondaryText}>{kitchen ? t("kitchen.leave") : t("settings.logout")}</Text>
+              <Text style={[appStyles.buttonSecondaryText, appStyles.buttonDangerText]}>{kitchen ? t("kitchen.leave") : t("settings.logout")}</Text>
             </Pressable>
-          </View>
+          </>
         ) : null}
-        {error ? <Text style={appStyles.error}>{error}</Text> : null}
       </ScrollView>
 
       {token && kitchen ? <KitchenPersonGate deviceToken={token} /> : null}
-      {token ? (
-        <View style={appStyles.bottomNavWrap}>
-          {navHint ? <Text style={appStyles.bottomNavHint}>{navHint}</Text> : null}
-          <View style={appStyles.bottomNav}>
-            {tabs.map((tab) => (
+      {/* Errors and confirmations: at the end of a long screen nobody saw them. */}
+      {token && (error || notice) ? (
+        <Pressable
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={[appStyles.banner, { backgroundColor: error ? COLORS.late : COLORS.ok }]}
+          onPress={() => (error ? setError("") : setNotice(""))}
+        >
+          <Icon name={error ? "alert" : "check"} color={error ? "#ffffff" : COLORS.text} />
+          <Text numberOfLines={5} style={[appStyles.bannerText, { color: error ? "#ffffff" : COLORS.text }]}>
+            {error ? readableError(error, t) : notice}
+          </Text>
+          <Icon name="close" size={20} color={error ? "#ffffff" : COLORS.text} />
+        </Pressable>
+      ) : null}
+      {token && action ? (
+        <View style={appStyles.actionBar}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={action.disabled}
+            style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, action.disabled ? appStyles.disabled : undefined]}
+            onPress={action.onPress}
+          >
+            <Text style={appStyles.buttonText}>{action.label}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {token && !keyboardHeight ? (
+        <View style={appStyles.bottomNav}>
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
               <Pressable
                 key={tab.key}
-                style={({ pressed }) => [
-                  appStyles.bottomNavItem,
-                  activeTab === tab.key ? appStyles.bottomNavItemActive : undefined,
-                  pressed ? appStyles.tabButtonPressed : undefined,
-                ]}
-                onPressIn={() => showNavHint(tab.label)}
-                onPress={() => {
-                  setActiveTab(tab.key);
-                  showNavHint(tab.label);
-                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={({ pressed }) => [appStyles.bottomNavItem, pressed ? appStyles.tabButtonPressed : undefined]}
+                onPress={() => openTab(tab.key)}
               >
-                <Text maxFontSizeMultiplier={1.2} style={[appStyles.bottomNavIcon, activeTab === tab.key ? appStyles.bottomNavIconActive : undefined]}>{tab.icon}</Text>
+                <View style={[appStyles.bottomNavIcon, active ? appStyles.bottomNavIconActive : undefined]}>
+                  <Icon name={tab.icon} color={active ? COLORS.primary : COLORS.onPrimary} />
+                </View>
                 <Text
                   numberOfLines={1}
                   adjustsFontSizeToFit
-                  minimumFontScale={0.7}
-                  maxFontSizeMultiplier={1.2}
-                  style={[appStyles.bottomNavText, activeTab === tab.key ? appStyles.bottomNavTextActive : undefined]}
+                  minimumFontScale={0.8}
+                  maxFontSizeMultiplier={1.1}
+                  style={[appStyles.bottomNavText, active ? appStyles.bottomNavTextActive : undefined]}
                 >
                   {tab.label}
                 </Text>
               </Pressable>
-            ))}
-          </View>
+            );
+          })}
         </View>
       ) : null}
     </SafeAreaView>
