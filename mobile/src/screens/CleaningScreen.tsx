@@ -135,7 +135,11 @@ export function CleaningScreen(props: Props) {
     setSelectedIds((current) => ({ ...current, [id]: !current[id] }));
   }
 
-  // ids: the tasks to validate, already chosen by the person (ticked rows, or a whole sector on purpose).
+  function setTicked(ids: string[], ticked: boolean) {
+    setSelectedIds((current) => ({ ...current, ...Object.fromEntries(ids.map((id) => [id, ticked])) }));
+  }
+
+  // ids: the tasks to validate, always the rows ticked by the person.
   async function markSchedulesDone(ids: string[], message: string) {
     const uniqueIds = Array.from(new Set(ids));
     if (!uniqueIds.length) {
@@ -205,6 +209,7 @@ export function CleaningScreen(props: Props) {
       {groupedRows.map((rows) => {
         const groupLabel = rows[0]?.sector_label || rows[0]?.area || t("cleaning.site_label");
         const groupIds = rows.map((row) => row.id);
+        const allTicked = groupIds.every((id) => selectedIds[id]);
         return (
           <View key={groupIds.join("-")} style={appStyles.section}>
             <Text style={appStyles.sectionTitle}>{groupLabel}</Text>
@@ -301,12 +306,14 @@ export function CleaningScreen(props: Props) {
                 </View>
               );
             })}
+            {/* Ticks only: the signature always takes a second tap, on the button above the navigation. */}
             <Pressable
+              accessibilityRole="button"
               style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined, saving ? appStyles.disabled : undefined]}
               disabled={saving}
-              onPress={() => void markSchedulesDone(groupIds, t("cleaning.validated_group", { value: groupLabel }))}
+              onPress={() => setTicked(groupIds, !allTicked)}
             >
-              <Text style={appStyles.buttonSecondaryText}>{t("cleaning.validate_sector", { count: groupIds.length })}</Text>
+              <Text style={appStyles.buttonSecondaryText}>{t(allTicked ? "cleaning.untick_sector" : "cleaning.tick_sector", { count: groupIds.length })}</Text>
             </Pressable>
           </View>
         );
