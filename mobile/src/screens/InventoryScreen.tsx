@@ -13,11 +13,13 @@ import {
   saveInventorySessionLines,
 } from "../api";
 import { ChoiceSelect } from "../components/ChoiceSelect";
+import { Icon } from "../components/Icon";
+import { ScreenHeader } from "../components/ScreenHeader";
 import { displayProductName, formatQuantity } from "../format";
 import { useI18n } from "../i18n";
 import { dropQueuedCount, flushInventoryQueue, queueCount, queueKey, queuedCounts, QueuedCount } from "../inventoryQueue";
 import { isNetworkError } from "../labelQueue";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 import {
   InventorySector,
   InventorySession,
@@ -52,6 +54,7 @@ const lineKey = (point: string | null, product: { supplier_product: string; qty_
 export function InventoryScreen(props: Props) {
   const { t, language } = useI18n();
   const [loading, setLoading] = React.useState(true);
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [sectors, setSectors] = React.useState<InventorySector[]>([]);
   const [points, setPoints] = React.useState<InventoryStockPoint[]>([]);
   const [session, setSession] = React.useState<InventorySession | null>(null);
@@ -156,6 +159,7 @@ export function InventoryScreen(props: Props) {
 
   const load = React.useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const [sectorRows, pointRows, sessionRows] = await Promise.all([
         fetchInventorySectors(props.token, props.siteCode),
@@ -175,6 +179,7 @@ export function InventoryScreen(props: Props) {
       if (first) await loadSession(first);
       else setSession(null);
     } catch (e) {
+      setLoadFailed(true);
       props.setError(e instanceof Error ? e.message : t("inventory.load_error"));
     } finally {
       setLoading(false);
@@ -449,30 +454,27 @@ export function InventoryScreen(props: Props) {
 
   if (loading) {
     return (
-      <View style={appStyles.card}>
-        <ActivityIndicator />
-      </View>
+      <>
+        <ScreenHeader title={t("inventory.title")} />
+        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />
+      </>
     );
   }
 
   if (!session) {
     return (
+      <>
+        {/* Zones and points are set up in CookOps: reload them without leaving the screen. */}
+        <ScreenHeader title={t("inventory.title")} onRefresh={() => void load()} />
       <View style={appStyles.card}>
-        <Text style={appStyles.sectionTitle}>{t("inventory.title")}</Text>
-        <Text style={appStyles.muted}>{points.length ? t("inv.none_open") : t("inv.no_structure")}</Text>
-        {points.length ? (
+        <Text style={appStyles.listEmpty}>{loadFailed ? t("inventory.load_error") : points.length ? t("inv.none_open") : t("inv.no_structure")}</Text>
+        {points.length && !loadFailed ? (
           <Pressable style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined]} onPress={() => void startInventory()} disabled={creating}>
             <Text style={appStyles.buttonText}>{creating ? t("inventory.processing") : t("inv.start")}</Text>
           </Pressable>
         ) : null}
-        {/* Zones and points are set up in CookOps: reload them without leaving the screen. */}
-        <Pressable
-          style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-          onPress={() => void load()}
-        >
-          <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
-        </Pressable>
       </View>
+      </>
     );
   }
 
@@ -483,10 +485,8 @@ export function InventoryScreen(props: Props) {
   ];
 
   return (
-    <View style={appStyles.card}>
-      <Text style={appStyles.sectionTitle} numberOfLines={1}>
-        {session.label || t("inventory.title")}
-      </Text>
+    <>
+      <ScreenHeader title={t("inventory.title")} subtitle={session.label || undefined} onRefresh={() => void load()} />
       {openSessions.length > 1 ? (
         <View style={appStyles.tabsRow}>
           {openSessions.map((row) => (
@@ -498,19 +498,17 @@ export function InventoryScreen(props: Props) {
           ))}
         </View>
       ) : null}
-      {session.sector ? <Text style={appStyles.warn}>{t("inv.partial_session")}</Text> : null}
+      {session.sector ? (
+        <View style={appStyles.boxTodo}>
+          <Text style={appStyles.warn}>{t("inv.partial_session")}</Text>
+        </View>
+      ) : null}
       {pendingCount > 0 ? (
-        <Pressable onPress={() => void sendQueue(session.id).catch(() => undefined)}>
+        <Pressable accessibilityRole="button" style={appStyles.boxTodo} onPress={() => void sendQueue(session.id).catch(() => undefined)}>
           <Text style={appStyles.warn}>{t("inv.pending", { count: pendingCount })}</Text>
         </Pressable>
       ) : null}
-      <Pressable
-        style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-        onPress={() => void load()}
-      >
-        <Text style={appStyles.buttonSecondaryText}>{t("inv.refresh")}</Text>
-      </Pressable>
-
+      <View style={appStyles.card}>
       {finishing ? (
         <>
           <Text style={appStyles.sectionTitle}>{t("inv.summary_title")}</Text>
@@ -520,7 +518,7 @@ export function InventoryScreen(props: Props) {
             return (
               <Pressable
                 key={step.point}
-                style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]}
+                style={({ pressed }) => [appStyles.listItem, appStyles.listItemInCard, pressed ? appStyles.tabButtonPressed : undefined]}
                 onPress={() => goTo(step)}
               >
                 <View style={{ flex: 1 }}>
@@ -580,7 +578,12 @@ export function InventoryScreen(props: Props) {
 
       {pointId ? (
         <>
-          <Text style={appStyles.infoText}>{t("inv.progress", { done: countedHere, total: rows.length })}</Text>
+          <View style={{ gap: 6 }}>
+            <Text style={appStyles.listTitle}>{t("inv.progress", { done: countedHere, total: rows.length })}</Text>
+            <View style={{ height: 8, borderRadius: 4, overflow: "hidden", backgroundColor: COLORS.primarySoft }}>
+              <View style={{ height: 8, backgroundColor: COLORS.ok, width: `${rows.length ? Math.round((countedHere / rows.length) * 100) : 0}%` }} />
+            </View>
+          </View>
           {/* Search above the list: below it, the suggestions ended up under the keyboard. */}
           <Text style={appStyles.label}>{t("inv.add_product")}</Text>
           <TextInput
@@ -588,15 +591,15 @@ export function InventoryScreen(props: Props) {
             value={search}
             onChangeText={setSearch}
             placeholder={t("inv.search_placeholder")}
-            placeholderTextColor="#8aa29e"
+            placeholderTextColor={COLORS.placeholder}
           />
           {results.map((product) => (
-            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
+            <Pressable key={productKey(product)} style={({ pressed }) => [appStyles.listItem, appStyles.listItemInCard, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => addProduct(product)}>
               <View style={{ flex: 1 }}>
                 <Text style={appStyles.listTitle}>{displayProductName(product.product_name)}</Text>
                 <Text style={appStyles.listMeta}>{[product.supplier_code, product.supplier_name, product.qty_unit].filter(Boolean).join(" · ")}</Text>
               </View>
-              <Text style={appStyles.linkText}>+</Text>
+              <Icon name="plus" size={22} />
             </Pressable>
           ))}
 
@@ -622,17 +625,17 @@ export function InventoryScreen(props: Props) {
                   ref={(ref) => {
                     inputs.current[key] = ref;
                   }}
-                  style={[appStyles.input, { width: 86, textAlign: "right", fontSize: 18 }]}
+                  style={[appStyles.input, { width: 92, minHeight: 56, textAlign: "right", fontSize: 22, fontWeight: "700", paddingHorizontal: 10 }]}
                   value={value}
                   onChangeText={(text) => setDrafts((prev) => ({ ...prev, [key]: text }))}
                   onBlur={() => void saveRow(product)}
                   keyboardType="decimal-pad"
                   returnKeyType="done"
                   placeholder="–"
-                  placeholderTextColor="#8aa29e"
+                  placeholderTextColor={COLORS.placeholder}
                   selectTextOnFocus
                 />
-                <Text style={[appStyles.listMeta, { width: 26 }]}>{product.qty_unit}</Text>
+                <Text style={[appStyles.listTitle, { width: 28 }]}>{product.qty_unit}</Text>
                 <Text style={[state === "error" ? appStyles.critical : state === "pending" ? appStyles.warn : appStyles.success, { width: 18, fontSize: 16, fontWeight: "700" }]}>
                   {state === "saving" ? "…" : state === "error" ? "!" : state === "pending" ? "⏳" : state === "saved" ? "✓" : ""}
                 </Text>
@@ -665,6 +668,7 @@ export function InventoryScreen(props: Props) {
       </Pressable>
         </>
       )}
-    </View>
+      </View>
+    </>
   );
 }

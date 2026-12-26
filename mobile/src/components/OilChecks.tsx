@@ -2,16 +2,17 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { ControlPoint, ControlRecord, fetchControlPoints, fetchControlRecords, recordOilCheck } from "../api";
+import { readableError } from "../format";
 import { useI18n } from "../i18n";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 
 type Level = "green" | "orange" | "red";
 type Action = "none" | "filtered" | "changed";
 
 const LEVELS: Array<{ key: Level; color: string }> = [
-  { key: "green", color: "#2a8f4f" },
-  { key: "orange", color: "#d98a1c" },
-  { key: "red", color: "#c72e42" },
+  { key: "green", color: "#2f7d32" },
+  { key: "orange", color: "#c25e00" },
+  { key: "red", color: COLORS.late },
 ];
 const ACTIONS: Action[] = ["none", "filtered", "changed"];
 
@@ -75,7 +76,7 @@ export function OilChecks({ token, siteCode }: { token: string; siteCode: string
   if (!points.length && !error) return null;
 
   return (
-    <View style={appStyles.card}>
+    <View style={appStyles.section}>
       <Text style={appStyles.sectionTitle}>{t("oil.title")}</Text>
       <Text style={appStyles.muted}>{t("oil.subtitle")}</Text>
       {points.map((point) => {
@@ -92,7 +93,7 @@ export function OilChecks({ token, siteCode }: { token: string; siteCode: string
                 setMessage("");
               }}
             >
-              <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flex: 1, gap: 2 }}>
                 <Text style={appStyles.listTitle}>{point.name}</Text>
                 <Text style={appStyles.listMeta}>
                   {last
@@ -109,7 +110,7 @@ export function OilChecks({ token, siteCode }: { token: string; siteCode: string
               </View>
             </Pressable>
             {isOpen ? (
-              <View style={{ gap: 10, paddingVertical: 8 }}>
+              <View style={styles.form}>
                 <Text style={appStyles.listTitle}>{t("oil.which_light")}</Text>
                 <View style={styles.row}>
                   {LEVELS.map((item) => (
@@ -127,13 +128,13 @@ export function OilChecks({ token, siteCode }: { token: string; siteCode: string
                 {level ? (
                   <>
                     <Text style={appStyles.listTitle}>{t("oil.what_done")}</Text>
-                    {level === "red" ? <Text style={styles.warn}>{t("oil.red_hint")}</Text> : null}
+                    {level === "red" ? <Text style={appStyles.critical}>{t("oil.red_hint")}</Text> : null}
                     {ACTIONS.map((action) => (
                       <Pressable
                         key={action}
                         disabled={saving}
                         accessibilityRole="button"
-                        style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined, saving ? { opacity: 0.5 } : undefined]}
+                        style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined, saving ? appStyles.disabled : undefined]}
                         onPress={() => void save(point.id, level, action)}
                       >
                         <Text style={appStyles.buttonSecondaryText}>{t(`oil.action.${action}`)}</Text>
@@ -146,16 +147,20 @@ export function OilChecks({ token, siteCode }: { token: string; siteCode: string
           </View>
         );
       })}
-      {message ? <Text style={appStyles.muted}>{message}</Text> : null}
-      {error ? <Text style={styles.warn}>{error}</Text> : null}
+      {message ? (
+        <View style={appStyles.boxOk}>
+          <Text style={appStyles.success}>{message}</Text>
+        </View>
+      ) : null}
+      {error ? <Text style={appStyles.critical}>{readableError(error, t)}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  point: { gap: 4 },
+  point: { backgroundColor: COLORS.surface, borderRadius: 12 },
+  form: { gap: 10, paddingHorizontal: 14, paddingBottom: 14 },
   row: { flexDirection: "row", gap: 10 },
-  light: { flex: 1, minHeight: 56, borderRadius: 14, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  light: { flex: 1, minHeight: 64, borderRadius: 12, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   lightText: { fontSize: 17, fontWeight: "700" },
-  warn: { color: "#c72e42", fontSize: 15 },
 });

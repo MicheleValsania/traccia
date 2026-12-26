@@ -336,4 +336,5 @@ export type ReceptionDelivery = {
 
 export type TabKey = "camera" | "dashboard" | "temperatures" | "cleaning" | "labels" | "inventory" | "settings";
 
-
+/** Main action of a screen, shown above the navigation. */
+export type ScreenAction = { label: string; onPress: () => void; disabled?: boolean };

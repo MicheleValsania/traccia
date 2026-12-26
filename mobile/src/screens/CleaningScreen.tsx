@@ -1,17 +1,22 @@
 import React from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 
+import { Icon } from "../components/Icon";
 import { ReportProblem } from "../components/ReportProblem";
+import { ScreenHeader } from "../components/ScreenHeader";
 import { fetchHaccpSchedules, fetchHaccpSectors, updateHaccpScheduleStatus } from "../api";
-import { cleaningWindow, isDue } from "../cleaning";
+import { cleaningWindow, isDue, isLate } from "../cleaning";
+import { formatMoment } from "../format";
 import { useI18n } from "../i18n";
-import { appStyles } from "../styles";
-import { HaccpSchedule } from "../types";
+import { appStyles, COLORS } from "../styles";
+import { HaccpSchedule, ScreenAction } from "../types";
 
 type Props = {
   token: string;
   siteCode: string;
   setError: (value: string) => void;
+  setNotice: (value: string) => void;
+  setAction: (action: ScreenAction | null) => void;
 };
 
 // A cleaning is due when it is planned for today (any time of the day) or earlier and not done yet.
@@ -42,14 +47,9 @@ function officeValidator(row: HaccpSchedule): string {
   return String(stamp?.validated_by || "");
 }
 
-function formatDateTime(value: string | null): string {
-  if (!value) return "-";
-  return new Date(value).toLocaleString();
-}
-
 export function CleaningScreen(props: Props) {
-  const { t } = useI18n();
-  const [loading, setLoading] = React.useState(false);
+  const { t, language } = useI18n();
+  const [loading, setLoading] = React.useState(true);
   const [schedules, setSchedules] = React.useState<HaccpSchedule[]>([]);
   // Tasks whose cleaning sheet is unfolded.
   const [openSheets, setOpenSheets] = React.useState<Record<string, boolean>>({});
@@ -57,7 +57,7 @@ export function CleaningScreen(props: Props) {
   const [selectedSector, setSelectedSector] = React.useState<string>("all");
   const [selectedIds, setSelectedIds] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
-  const [infoMessage, setInfoMessage] = React.useState("");
+  const [unavailable, setUnavailable] = React.useState(false);
   const [sectorOptions, setSectorOptions] = React.useState<Array<{ id: string; name: string }>>([]);
 
   React.useEffect(() => {
@@ -82,12 +82,12 @@ export function CleaningScreen(props: Props) {
         setSchedules(scheduleResult.value);
         // Nothing is ticked in advance: each person ticks what they actually cleaned.
         setSelectedIds({});
-        setInfoMessage(t("cleaning.loaded", { count: scheduleResult.value.length }));
+        setUnavailable(false);
       } else {
         setSchedules([]);
         setSelectedIds({});
         props.setError(scheduleResult.reason instanceof Error ? scheduleResult.reason.message : t("cleaning.schedule_error"));
-        setInfoMessage(t("cleaning.unavailable"));
+        setUnavailable(true);
       }
 
       if (sectorResult.status === "rejected") {
@@ -135,19 +135,21 @@ export function CleaningScreen(props: Props) {
     setSelectedIds((current) => ({ ...current, [id]: !current[id] }));
   }
 
-  const selectedCount = filteredRows.filter((row) => selectedIds[row.id]).length;
+  function setTicked(ids: string[], ticked: boolean) {
+    setSelectedIds((current) => ({ ...current, ...Object.fromEntries(ids.map((id) => [id, ticked])) }));
+  }
 
-  // ids: the tasks to validate, already chosen by the person (ticked rows, or a whole sector on purpose).
+  // ids: the tasks to validate, always the rows ticked by the person.
   async function markSchedulesDone(ids: string[], message: string) {
     const uniqueIds = Array.from(new Set(ids));
     if (!uniqueIds.length) {
-      setInfoMessage(t("cleaning.select_none"));
+      props.setNotice(t("cleaning.select_none"));
       return;
     }
     setSaving(true);
     try {
       await Promise.all(uniqueIds.map((id) => updateHaccpScheduleStatus(props.token, id, "done")));
-      setInfoMessage(message);
+      props.setNotice(message);
       await loadData();
     } catch (e) {
       props.setError(e instanceof Error ? e.message : t("cleaning.validation_error"));
@@ -156,91 +158,110 @@ export function CleaningScreen(props: Props) {
     }
   }
 
+  // The validation stays in reach above the navigation as soon as something is ticked.
+  const { setAction } = props;
+  React.useEffect(() => {
+    const ids = filteredRows.filter((row) => selectedIds[row.id]).map((row) => row.id);
+    setAction(
+      ids.length
+        ? {
+            label: saving ? t("cleaning.validating") : t("cleaning.validate_selected", { count: ids.length }),
+            disabled: saving,
+            onPress: () => void markSchedulesDone(ids, t("cleaning.validated")),
+          }
+        : null,
+    );
+    return () => setAction(null);
+  }, [filteredRows, selectedIds, saving, t, setAction]);
+
+  const placeOf = (row: HaccpSchedule) => row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label");
+
   return (
-    <ScrollView contentContainerStyle={appStyles.container}>
-      <View style={appStyles.card}>
-        <Text style={appStyles.sectionTitle}>{t("cleaning.title")}</Text>
-        <Text style={appStyles.muted}>{t("cleaning.subtitle")}</Text>
-        <View style={appStyles.tabsRow}>
+    <>
+      <ScreenHeader title={t("cleaning.title")} subtitle={t("cleaning.subtitle")} onRefresh={() => void loadData()} refreshing={loading} />
+      <View style={appStyles.tabsRow}>
+        {[{ id: "all", name: t("cleaning.site") }, ...sectorOptions].map((sector) => (
           <Pressable
-            style={({ pressed }) => [appStyles.tabButton, selectedSector === "all" ? appStyles.tabButtonActive : undefined, pressed ? appStyles.tabButtonPressed : undefined]}
-            onPress={() => setSelectedSector("all")}
+            key={sector.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: selectedSector === sector.id }}
+            style={({ pressed }) => [appStyles.tabButton, selectedSector === sector.id ? appStyles.tabButtonActive : undefined, pressed ? appStyles.tabButtonPressed : undefined]}
+            onPress={() => setSelectedSector(sector.id)}
           >
-            <Text style={[appStyles.tabText, selectedSector === "all" ? appStyles.tabTextActive : undefined]}>{t("cleaning.site")}</Text>
+            <Text style={[appStyles.tabText, selectedSector === sector.id ? appStyles.tabTextActive : undefined]}>{sector.name}</Text>
           </Pressable>
-          {sectorOptions.map((sector) => (
-            <Pressable
-              key={sector.id}
-              style={({ pressed }) => [appStyles.tabButton, selectedSector === sector.id ? appStyles.tabButtonActive : undefined, pressed ? appStyles.tabButtonPressed : undefined]}
-              onPress={() => setSelectedSector(sector.id)}
-            >
-              <Text style={[appStyles.tabText, selectedSector === sector.id ? appStyles.tabTextActive : undefined]}>{sector.name}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Pressable
-          style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, saving || !selectedCount ? { opacity: 0.5 } : undefined]}
-          disabled={saving || !selectedCount}
-          onPress={() => void markSchedulesDone(filteredRows.filter((row) => selectedIds[row.id]).map((row) => row.id), t("cleaning.validated"))}
-        >
-          <Text style={appStyles.buttonText}>{saving ? t("cleaning.validating") : t("cleaning.validate_selected", { count: selectedCount })}</Text>
-        </Pressable>
-        <Pressable
-          style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-          onPress={() => void loadData()}
-        >
-          <Text style={appStyles.buttonSecondaryText}>{loading ? t("cleaning.refreshing") : t("cleaning.refresh")}</Text>
-        </Pressable>
-        {infoMessage ? <Text style={appStyles.muted}>{infoMessage}</Text> : null}
+        ))}
       </View>
 
-      {groupedRows.length === 0 ? (
-        <View style={appStyles.card}>
-          <Text style={appStyles.listEmpty}>{t("cleaning.none_due")}</Text>
+      {/* Never "nothing to do" before the plan is really there. */}
+      {unavailable ? (
+        <View style={appStyles.boxTodo}>
+          <Text style={appStyles.warn}>{t("cleaning.unavailable")}</Text>
+        </View>
+      ) : loading && !schedules.length ? (
+        <ActivityIndicator color={COLORS.primary} />
+      ) : groupedRows.length === 0 ? (
+        <View style={appStyles.boxOk}>
+          <Text style={appStyles.success}>{t("cleaning.none_due")}</Text>
         </View>
       ) : null}
 
       {groupedRows.map((rows) => {
         const groupLabel = rows[0]?.sector_label || rows[0]?.area || t("cleaning.site_label");
         const groupIds = rows.map((row) => row.id);
+        const allTicked = groupIds.every((id) => selectedIds[id]);
         return (
-          <View key={groupIds.join("-")} style={appStyles.card}>
+          <View key={groupIds.join("-")} style={appStyles.section}>
             <Text style={appStyles.sectionTitle}>{groupLabel}</Text>
-            <Pressable
-              style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined, saving ? { opacity: 0.6 } : undefined]}
-              disabled={saving}
-              onPress={() => void markSchedulesDone(groupIds, t("cleaning.validated_group", { value: groupLabel }))}
-            >
-              <Text style={appStyles.buttonSecondaryText}>{t("cleaning.validate_sector", { count: groupIds.length })}</Text>
-            </Pressable>
             {rows.map((row) => {
               const selected = !!selectedIds[row.id];
               const sheet = sheetOf(row);
               const hasSheet = sheet.steps.length > 0 || sheet.products.length > 0 || Boolean(sheet.executedBy || sheet.checkedBy);
               const isOpen = !!openSheets[row.id];
               return (
-                <View key={row.id}>
-                  <Pressable style={appStyles.listItem} onPress={() => toggleSelected(row.id)}>
-                    <View style={{ flex: 1, gap: 4 }}>
+                <View key={row.id} style={[appStyles.card, { padding: 0, gap: 0, borderWidth: 2, borderColor: selected ? COLORS.primary : COLORS.surface }]}>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
+                    accessibilityLabel={row.title}
+                    style={[appStyles.listItem, { borderWidth: 0, backgroundColor: "transparent" }]}
+                    onPress={() => toggleSelected(row.id)}
+                  >
+                    <View style={[appStyles.checkbox, selected ? appStyles.checkboxChecked : undefined]}>
+                      {selected ? <Icon name="check" size={24} color={COLORS.onPrimary} weight={3} /> : null}
+                    </View>
+                    <View style={{ flex: 1 }}>
                       <Text style={appStyles.listTitle}>{row.title}</Text>
-                      <Text style={appStyles.listMeta}>{row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label")}</Text>
-                      <Text style={appStyles.listMeta}>{t("cleaning.planned", { value: formatDateTime(row.starts_at) })}</Text>
+                      {placeOf(row) === groupLabel ? null : <Text style={appStyles.listMeta}>{placeOf(row)}</Text>}
+                      <Text style={appStyles.listMeta}>{t("cleaning.planned", { value: formatMoment(row.starts_at, language) })}</Text>
                     </View>
-                    <View style={[appStyles.statusPill, selected ? appStyles.statusResolved : appStyles.statusPending]}>
-                      <Text style={selected ? appStyles.statusResolvedText : appStyles.statusPendingText}>{selected ? t("cleaning.selected") : t("cleaning.excluded")}</Text>
-                    </View>
+                    {isLate(row) ? (
+                      <View style={[appStyles.statusPill, appStyles.statusLate]}>
+                        <Text style={appStyles.statusLateText}>{t("cleaning.late")}</Text>
+                      </View>
+                    ) : null}
                   </Pressable>
-                  {hasSheet ? (
-                    <Pressable
-                      style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined]}
-                      onPress={() => setOpenSheets((current) => ({ ...current, [row.id]: !current[row.id] }))}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: isOpen }}
-                    >
-                      <Text style={appStyles.buttonSecondaryText}>{isOpen ? t("cleaning.sheet_hide") : t("cleaning.sheet_show")}</Text>
-                    </Pressable>
-                  ) : null}
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 14, borderTopWidth: 1, borderTopColor: COLORS.borderSoft }}>
+                    {hasSheet ? (
+                      <Pressable
+                        style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]}
+                        onPress={() => setOpenSheets((current) => ({ ...current, [row.id]: !current[row.id] }))}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: isOpen }}
+                      >
+                        <Text style={appStyles.linkText}>{isOpen ? t("cleaning.sheet_hide") : t("cleaning.sheet_show")}</Text>
+                      </Pressable>
+                    ) : (
+                      <View />
+                    )}
+                    {reportingId === row.id ? null : (
+                      <Pressable accessibilityRole="button" style={({ pressed }) => [appStyles.linkButton, pressed ? appStyles.tabButtonPressed : undefined]} onPress={() => setReportingId(row.id)}>
+                        <Text style={appStyles.linkText}>{t("problem.open")}</Text>
+                      </Pressable>
+                    )}
+                  </View>
                   {reportingId === row.id ? (
+                    <View style={{ paddingHorizontal: 14, paddingBottom: 8 }}>
                     <ReportProblem
                       token={props.token}
                       siteCode={props.siteCode}
@@ -249,19 +270,16 @@ export function CleaningScreen(props: Props) {
                       onCancel={() => setReportingId(null)}
                       onDone={(message) => {
                         setReportingId(null);
-                        setInfoMessage(message);
+                        props.setNotice(message);
                       }}
                     />
-                  ) : (
-                    <Pressable accessibilityRole="button" style={{ paddingVertical: 6 }} onPress={() => setReportingId(row.id)}>
-                      <Text style={appStyles.linkText}>{t("problem.open")}</Text>
-                    </Pressable>
-                  )}
+                    </View>
+                  ) : null}
                   {hasSheet && isOpen ? (
-                    <View style={{ gap: 6, paddingVertical: 8 }}>
+                    <View style={{ gap: 6, paddingHorizontal: 14, paddingBottom: 14 }}>
                       {sheet.procedure ? <Text style={appStyles.listTitle}>{sheet.procedure}</Text> : null}
                       {sheet.steps.map((step, index) => (
-                        <Text key={`${row.id}-step-${index}`} style={appStyles.listMeta}>{`${index + 1}. ${step}`}</Text>
+                        <Text key={`${row.id}-step-${index}`} style={appStyles.listEmpty}>{`${index + 1}. ${step}`}</Text>
                       ))}
                       {sheet.products.length ? (
                         <View style={{ gap: 2 }}>
@@ -288,11 +306,20 @@ export function CleaningScreen(props: Props) {
                 </View>
               );
             })}
+            {/* Ticks only: the signature always takes a second tap, on the button above the navigation. */}
+            <Pressable
+              accessibilityRole="button"
+              style={({ pressed }) => [appStyles.buttonSecondary, pressed ? appStyles.buttonSecondaryPressed : undefined, saving ? appStyles.disabled : undefined]}
+              disabled={saving}
+              onPress={() => setTicked(groupIds, !allTicked)}
+            >
+              <Text style={appStyles.buttonSecondaryText}>{t(allTicked ? "cleaning.untick_sector" : "cleaning.tick_sector", { count: groupIds.length })}</Text>
+            </Pressable>
           </View>
         );
       })}
 
-      <View style={appStyles.card}>
+      <View style={appStyles.section}>
         <Text style={appStyles.sectionTitle}>{t("cleaning.register")}</Text>
         <Text style={appStyles.muted}>{t("cleaning.register_subtitle")}</Text>
         {completedRows.length === 0 ? (
@@ -300,15 +327,15 @@ export function CleaningScreen(props: Props) {
         ) : (
           completedRows.map((row) => (
             <View key={`done-${row.id}`} style={appStyles.listItem}>
-              <View style={{ flex: 1, gap: 4 }}>
+              <View style={{ flex: 1, gap: 2 }}>
                 <Text style={appStyles.listTitle}>{row.title}</Text>
-                <Text style={appStyles.listMeta}>{row.area || row.cold_point_label || row.sector_label || t("cleaning.site_label")}</Text>
+                <Text style={appStyles.listMeta}>{placeOf(row)}</Text>
                 <Text style={appStyles.listMeta}>
                   {row.completed_by_name
-                    ? t("cleaning.validated_by", { name: row.completed_by_name, value: formatDateTime(row.completed_at) })
+                    ? t("cleaning.validated_by", { name: row.completed_by_name, value: formatMoment(row.completed_at, language) })
                     : officeValidator(row)
-                      ? t("cleaning.validated_office", { name: officeValidator(row), value: formatDateTime(row.completed_at) })
-                      : t("cleaning.validated_at", { value: formatDateTime(row.completed_at) })}
+                      ? t("cleaning.validated_office", { name: officeValidator(row), value: formatMoment(row.completed_at, language) })
+                      : t("cleaning.validated_at", { value: formatMoment(row.completed_at, language) })}
                 </Text>
               </View>
               <View style={[appStyles.statusPill, appStyles.statusResolved]}>
@@ -318,6 +345,6 @@ export function CleaningScreen(props: Props) {
           ))
         )}
       </View>
-    </ScrollView>
+    </>
   );
 }

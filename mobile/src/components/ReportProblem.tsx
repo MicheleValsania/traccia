@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
 import { reportNonConformity } from "../api";
+import { readableError } from "../format";
 import { useI18n } from "../i18n";
-import { appStyles } from "../styles";
+import { appStyles, COLORS } from "../styles";
 
 const REASONS = ["product_missing", "equipment_broken", "no_time", "other"] as const;
 type Reason = (typeof REASONS)[number];
@@ -54,7 +55,7 @@ export function ReportProblem({ token, siteCode, title, scheduleId, onDone, onCa
   }
 
   return (
-    <View style={{ gap: 8, paddingVertical: 8 }}>
+    <View style={{ gap: 10, paddingVertical: 8 }}>
       <Text style={appStyles.listTitle}>{t("problem.title")}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {REASONS.map((key) => (
@@ -78,6 +79,7 @@ export function ReportProblem({ token, siteCode, title, scheduleId, onDone, onCa
         value={details}
         onChangeText={setDetails}
         placeholder={reason === "other" ? t("problem.details_required") : t("problem.details")}
+        placeholderTextColor={COLORS.placeholder}
         accessibilityLabel={t("problem.details")}
       />
       <TextInput
@@ -85,12 +87,13 @@ export function ReportProblem({ token, siteCode, title, scheduleId, onDone, onCa
         value={action}
         onChangeText={setAction}
         placeholder={t("problem.action")}
+        placeholderTextColor={COLORS.placeholder}
         accessibilityLabel={t("problem.action")}
       />
-      {error ? <Text style={{ color: "#c72e42" }}>{error}</Text> : null}
+      {error ? <Text style={appStyles.critical}>{readableError(error, t)}</Text> : null}
       <Pressable
         disabled={!ready || saving}
-        style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, !ready || saving ? { opacity: 0.5 } : undefined]}
+        style={({ pressed }) => [appStyles.button, pressed ? appStyles.buttonPressed : undefined, !ready || saving ? appStyles.disabled : undefined]}
         onPress={() => void send()}
       >
         <Text style={appStyles.buttonText}>{saving ? "…" : t("problem.send")}</Text>
